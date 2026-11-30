@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { listenStatus, setTarget, workerSeen, cleanSegments, speechPart } from './listen.ts'
+import { listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -1262,7 +1262,9 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     if (method === 'GET' && !id) {
       const worker = req.headers['x-listen-worker']
       if (typeof worker === 'string' && worker) { workerSeen(worker.slice(0, 80)); broadcastListen() }
-      return send(res, 200, listenStatus())
+      // The listener also gets the names you gave its voices, and who is in the room.
+      const t = listenStatus().target, m = t ? sessions.get(t)?.meta : undefined
+      return send(res, 200, { ...listenStatus(), speakers: m?.speakers ?? {}, room: m?.room ?? {} })
     }
     if (method === 'POST' && id === 'target') {
       const t = (await json(req)).target
@@ -1820,7 +1822,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       // Messages from other sessions that waited on it go in with this one.
       if (s.meta.pendingCritical) p = [...p, ...takeMail(s)]
       // What was said in the room since Claude last heard goes first, so the message can refer to it.
-      const heard = command ? null : speechPart(s.getEvents())
+      const heard = command ? null : speechPart(s.getEvents(), s.meta.speakers)
       if (heard) p = [heard, ...p]
       // The lead's drafts that went with your reply.
       if (Array.isArray(body.inbox) && body.inbox.length) { s.meta.inbox = s.meta.inbox.filter((i) => !body.inbox.includes(i.id)); metaChanged() }
@@ -1841,9 +1843,20 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       }
       return send(res, 200, { ok: true })
     }
+    // A name for one of the listener's voices ('' takes it away); the listener uses it from then on.
+    case 'speakers': {
+      const cluster = String(body.cluster ?? '').slice(0, 40), name = String(body.name ?? '').trim().slice(0, 80)
+      if (!cluster) throw new HttpError(400, 'Which voice?')
+      const { [cluster]: _old, ...rest } = s.meta.speakers ?? {}
+      s.meta.speakers = name ? { ...rest, [cluster]: name } : rest
+      metaChanged()
+      return send(res, 200, { ok: true })
+    }
+    // Who is in the room: how many people, and their names.
+    case 'room': { s.meta.room = cleanRoom(body); metaChanged(); return send(res, 200, { ok: true }) }
     // Send what was said in the room since Claude last heard, with no message of yours.
     case 'speech': {
-      const heard = speechPart(s.getEvents())
+      const heard = speechPart(s.getEvents(), s.meta.speakers)
       if (!heard) return send(res, 200, { ok: true, sent: 0 })
       reopen(s)
       s.send([heard], { from: 'listen' })

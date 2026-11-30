@@ -1885,3 +1885,10 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .speech-line { font-size: calc(13px * var(--fs, 1)); color: var(--muted); margin: 2px 0; padding-left: 10px; border-left: 2px solid var(--line); }
 .speech-line .speech-time { font-variant-numeric: tabular-nums; margin-right: 8px; opacity: .7; }
 @media (max-width: 720px) { .listen-bar { padding-left: 14px; padding-right: 14px; } }
+.speech-name { font-weight: 600; color: var(--fg, inherit); margin-right: 4px; }
+button.speech-name { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
+button.speech-name:hover { text-decoration: underline; }
+button.speech-name:not(.named) { font-style: italic; }
+.speech-name-edit { font: inherit; width: 12em; margin-right: 6px; }
+.listen-room { display: inline-flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.listen-room input { font: inherit; } .listen-room input[type=number] { width: 4em; } .listen-room input:not([type]) { width: 14em; }

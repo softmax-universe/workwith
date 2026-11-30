@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { unheard } from '../shared/listen.ts'
-import { cleanSegments, speechPart } from './listen.ts'
+import { cleanRoom, cleanSegments, speechPart } from './listen.ts'
 import type { Event } from '../shared/types.ts'
 
 const speech = (seq: number, text: string): Event => ({ seq, ts: seq, t: 'speech', text, t0: seq * 1000, t1: seq * 1000 + 500 })
@@ -28,4 +28,19 @@ test('a speech part takes the speech up to its upTo; later speech waits', () => 
 test('cleanSegments drops empty text and bad times', () => {
   assert.deepEqual(cleanSegments([{ text: ' hi ', t0: 5, t1: 'x' }, { text: '', t0: 1 }, { text: 'x' }, null]), [{ text: 'hi', t0: 5, t1: 5 }])
   assert.deepEqual(cleanSegments('nope'), [])
+})
+
+test('a voice shows your name for it, else the listener guess, else its number', () => {
+  const ev: Event[] = [
+    { seq: 1, ts: 1, t: 'speech', text: 'a', t0: 1000, t1: 1500, cluster: 'x1-1' },
+    { seq: 2, ts: 2, t: 'speech', text: 'b', t0: 2000, t1: 2500, cluster: 'x1-2', speaker: 'Sam Example?' },
+    { seq: 3, ts: 3, t: 'speech', text: 'c', t0: 3000, t1: 3500, cluster: 'x1-3' },
+  ]
+  const p = speechPart(ev, { 'x1-1': 'Alex Example' })!
+  assert.match(p.text, /\] Alex Example: a\n.*\] Sam Example\?: b\n.*\] Speaker 3: c$/)
+})
+
+test('cleanRoom keeps a sane count and unique names', () => {
+  assert.deepEqual(cleanRoom({ count: '3', names: [' Alex ', 'Alex', '', 'Sam'] }), { count: 3, names: ['Alex', 'Sam'] })
+  assert.deepEqual(cleanRoom({ count: 0 }), {})
 })

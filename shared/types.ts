@@ -89,6 +89,10 @@ export type SessionMeta = {
   resumeAt?: string | null
   held?: Held[]           // replies waiting for a joint turn (Held)
   live?: Live[]           // what each person is writing now, as they write it (Live)
+  // Listen (server/listen.ts): names you gave the listener's speakers (cluster id -> name), and
+  // who is in the room (how many people, and their names), which help the listener tell voices apart.
+  speakers?: Record<string, string>
+  room?: Room
   // Who wrote in it, by login, when Codinger knows people apart (Person): their name, and when
   // they last sent something. The sidebar shows the sessions you were in, and who else is in one now.
   writers?: Record<string, Writer>
@@ -224,7 +228,8 @@ export type Event =
   | E<'result', { durationMs: number; isError: boolean; text?: string }>
   // One segment of speech in the room, from the listener (server/listen.ts); t0, t1: when it
   // was said (ms). Claude gets it only with a message (a 'speech' part).
-  | E<'speech', { text: string; t0: number; t1: number; speaker?: string }>
+  // cluster: the listener's id for the voice; speaker: its guess of the name (a '?' at the end: unsure).
+  | E<'speech', { text: string; t0: number; t1: number; speaker?: string; cluster?: string }>
 
 // Claude Code's login: 'pending' while `claude auth login` waits for you (url: its sign-in page).
 export type AuthState = { state: 'ok' | 'needed' | 'pending' | 'failed'; url?: string; error?: string }
@@ -278,6 +283,7 @@ export type Settings = {
 export type ClientMsg = { type: 'viewing'; sessionId: string | null }
 
 // Which session the listener transcribes into (null: none), and the listener that asked last.
+export type Room = { count?: number; names?: string[] }
 export type ListenStatus = { target: string | null; worker?: { name: string; seen: number } }
 
 export type ServerMsg =

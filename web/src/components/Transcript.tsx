@@ -489,7 +489,7 @@ function ItemView({ sid, item, f }: { sid: string; item: Item; f: Folded }) {
   switch (e.t) {
     case 'user': return <UserTurn sid={sid} e={e} />
     case 'permission': return <PermissionCard sid={sid} e={e} resolution={f.resolved.get(e.requestId)} />
-    case 'speech': return <SpeechLine e={e} />
+    case 'speech': return <SpeechLine sid={sid} e={e} />
     case 'notice': return <div className={`notice ${e.level}`} title={fullTime(e.ts)}>{e.text.length > 600 ? <details><summary>{e.text.split('\n')[0].slice(0, 120)}</summary><pre>{e.text}</pre></details> : e.text}</div>
     // Where the turn hands back to you: a line with the time it ended.
     case 'result': return e.isError ? <div className="notice error" title={fullTime(e.ts)}>{e.text ?? 'The turn ended with an error.'}</div>

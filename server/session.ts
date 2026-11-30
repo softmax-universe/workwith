@@ -140,7 +140,7 @@ export class Session {
   }
 
   // A segment of speech from the listener (server/listen.ts): in the timeline, not yet to Claude.
-  speech(seg: { text: string; t0: number; t1: number; speaker?: string }) {
+  speech(seg: { text: string; t0: number; t1: number; speaker?: string; cluster?: string }) {
     this.record('speech', seg)
   }
 

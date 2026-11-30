@@ -4,8 +4,8 @@
 
 import { useEffect, useState } from 'react'
 import { api, localId, machineOf, useStore } from '../store.ts'
-import { unheard } from '../../../shared/listen.ts'
-import type { SessionMeta } from '../../../shared/types.ts'
+import { speakerOf, unheard } from '../../../shared/listen.ts'
+import type { Event, SessionMeta } from '../../../shared/types.ts'
 import { MicIcon } from './Icons.tsx'
 
 // A listener that asked within this long still runs: it asks every 1.5 s.
@@ -15,6 +15,7 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   const st = useStore()
   const M = st.machines[machineOf(m.id)]
   const [now, setNow] = useState(Date.now())
+  const [room, setRoom] = useState(false)
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 3000); return () => clearInterval(t) }, [])
   if (!M?.settings.listen) return null
   const status = M.listen ?? { target: null }
@@ -37,18 +38,65 @@ export function ListenBar({ m }: { m: SessionMeta }) {
         : <button className="link" onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>}
       {waiting > 0 && <span className="muted">{waiting} {waiting === 1 ? 'line goes' : 'lines go'} to Claude with your next message</span>}
       {waiting > 0 && <button className="link" onClick={() => void api(`/api/sessions/${m.id}/speech`, 'POST', {})}>Send now</button>}
+      {here && (room
+        ? <RoomEdit m={m} onDone={() => setRoom(false)} />
+        : <button className="link" title="How many people are in the room, and who" onClick={() => setRoom(true)}>{roomLabel(m)}</button>)}
       {here && <button className="link" onClick={() => target(null)}>Stop</button>}
     </div>
   )
 }
 
-// The speech of the room in the timeline: one line each, under the time it was said.
-export function SpeechLine({ e }: { e: { t0: number; text: string; speaker?: string } }) {
+// The speech of the room in the timeline: one line each, with the time and who spoke. A click on
+// the name gives the voice a name (or another one): it goes to the earlier lines of that voice
+// too, and the listener uses it from then on.
+export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'speech' }> }) {
+  const st = useStore()
+  const m = st.sessions.find((x) => x.id === sid)
+  const who = speakerOf(e, m?.speakers)
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState('')
+  const save = () => {
+    setEditing(false)
+    if (e.cluster && name.trim() !== (m?.speakers?.[e.cluster] ?? '')) void api(`/api/sessions/${sid}/speakers`, 'POST', { cluster: e.cluster, name: name.trim() })
+  }
+  const known = [...new Set([...(m?.room?.names ?? []), ...Object.values(m?.speakers ?? {})])]
   return (
     <div className="speech-line" title={new Date(e.t0).toLocaleString()}>
       <span className="speech-time">{new Date(e.t0).toTimeString().slice(0, 5)}</span>
-      {e.speaker && <b>{e.speaker}: </b>}{e.text}
+      {editing
+        ? <><input className="speech-name-edit" autoFocus list={`speakers-${sid}`} value={name} placeholder="Name" onChange={(x) => setName(x.target.value)} onBlur={save}
+            onKeyDown={(x) => { if (x.key === 'Enter') save(); if (x.key === 'Escape') setEditing(false) }} />
+          <datalist id={`speakers-${sid}`}>{known.map((n) => <option key={n} value={n} />)}</datalist></>
+        : who && (e.cluster
+          ? <button className={`speech-name${e.cluster && m?.speakers?.[e.cluster] ? ' named' : ''}`} title="Name this voice" onClick={() => { setName(m?.speakers?.[e.cluster!] ?? e.speaker?.replace(/\?$/, '') ?? ''); setEditing(true) }}>{who}</button>
+          : <b className="speech-name">{who}</b>)}
+      {' '}{e.text}
     </div>
   )
 }
 
+// Who is in the room: how many people, and their names. The listener makes no more voices than
+// that many, and matches voice-prints only of those names.
+function RoomEdit({ m, onDone }: { m: SessionMeta; onDone: () => void }) {
+  const [count, setCount] = useState(m.room?.count ? String(m.room.count) : '')
+  const [names, setNames] = useState((m.room?.names ?? []).join(', '))
+  const save = () => {
+    void api(`/api/sessions/${m.id}/room`, 'POST', { count: Number(count) || undefined, names: names.split(',').map((n) => n.trim()).filter(Boolean) })
+    onDone()
+  }
+  return (
+    <span className="listen-room">
+      <label>People <input type="number" min={1} max={50} value={count} onChange={(e) => setCount(e.target.value)} /></label>
+      <label>Names <input value={names} placeholder="Alex, Sam" onChange={(e) => setNames(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save() }} /></label>
+      <button className="link" onClick={save}>Save</button>
+      <button className="link" onClick={onDone}>Cancel</button>
+    </span>
+  )
+}
+
+const roomLabel = (m: SessionMeta) => {
+  const r = m.room
+  if (!r?.count && !r?.names?.length) return 'Who is here?'
+  const n = r.count ?? r.names!.length
+  return `${n} ${n === 1 ? 'person' : 'people'}${r.names?.length ? `: ${r.names.join(', ')}` : ''}`
+}

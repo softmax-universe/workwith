@@ -17,3 +17,11 @@ export function unheard(events: Event[]): Speech[] {
   for (let i = events.length - 1; i >= 0 && events[i].seq >= from; i--) if (events[i].t === 'speech') out.push(events[i] as Speech)
   return out.reverse()
 }
+
+// The name a line shows and Claude gets: yours for its voice, else the listener's guess, else
+// "Speaker 3" (cluster ids end in the voice's number).
+export function speakerOf(e: { speaker?: string; cluster?: string }, names?: Record<string, string>): string | null {
+  if (e.cluster && names?.[e.cluster]) return names[e.cluster]
+  if (e.speaker) return e.speaker
+  return e.cluster ? `Speaker ${e.cluster.split('-').pop()}` : null
+}
