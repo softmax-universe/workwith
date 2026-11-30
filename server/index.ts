@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, fixSpeech, speechPart } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, fixSpeech, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -223,6 +223,7 @@ function broadcast(msg: ServerMsg) {
   for (const ws of sockets) if (ws.readyState === ws.OPEN) ws.send(s)
 }
 const broadcastListen = () => broadcast({ type: 'listen', listen: listenStatus() })
+keepListenIn(path.join(DATA, 'listen.json'))
 let metaTimer: NodeJS.Timeout | null = null
 function metaChanged() {
   saveSessions(metas)

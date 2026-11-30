@@ -6,13 +6,25 @@
 // The listener is a script outside Codinger (corpus-pipeline's live/listen.py): it asks
 // GET /api/listen which session listens, and posts segments to POST /api/listen/segments.
 
+import fs from 'node:fs'
+import path from 'node:path'
 import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
 import { speakerOf, speechText, unheard, type SpeechPart } from '../shared/listen.ts'
 
+// The session that listens survives a restart of Codinger (a listener in the room goes on):
+// index.ts names the file it is kept in.
+let file: string | null = null
 let status: ListenStatus = { target: null }
+export function keepListenIn(f: string) {
+  file = f
+  try { status = { target: JSON.parse(fs.readFileSync(f, 'utf8')).target ?? null } } catch { /* none yet */ }
+}
 
 export const listenStatus = () => status
-export function setTarget(target: string | null) { status = { ...status, target } }
+export function setTarget(target: string | null) {
+  status = { ...status, target }
+  if (file) fs.writeFileSync(file, JSON.stringify({ target }))
+}
 export function workerSeen(name: string) { status = { ...status, worker: { name, seen: Date.now() } } }
 
 // Clean segments from the listener: text, and times in ms.
