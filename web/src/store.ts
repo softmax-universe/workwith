@@ -2,7 +2,7 @@
 // Components re-render on any change; at this scale that's plenty.
 
 import { useSyncExternalStore } from 'react'
-import type { AgentInfo, Anchor, ArtifactAnchor, AuthState, Event, ImageRef, ClientMsg, InboxItem, Live, Part, Person, RemoteStatus, ServerMsg, SessionMeta, Settings, Task, Usage } from '../../shared/types.ts'
+import type { AgentInfo, Anchor, ArtifactAnchor, AuthState, Event, ImageRef, ClientMsg, InboxItem, ListenStatus, Live, Part, Person, RemoteStatus, ServerMsg, SessionMeta, Settings, Task, Usage } from '../../shared/types.ts'
 import type { RemoteMachine } from '../../shared/remote.ts'
 import type { UpdateStatus } from '../../shared/update.ts'
 import { inboxParts } from '../../shared/inbox.ts'
@@ -53,6 +53,7 @@ export type Machine = {
   update?: UpdateStatus    // its update from origin/main (server/update.ts)
   remote?: RemoteStatus    // its own remote access
   device?: 'laptop' | 'desktop'
+  listen?: ListenStatus     // which session the listener transcribes into (server/listen.ts)
 }
 
 // The tabs of the panel beside a session: what its agent showed, its files, its questions and items.
@@ -555,7 +556,7 @@ function onServer(m: ServerMsg, machine: string) {
   const looks = looksFrom() === machine
   switch (m.type) {
     case 'hello':
-      Object.assign(M, { sessions: own(m.sessions), settings: m.settings, usage: m.usage, loaded: true, platform: m.platform, home: m.home, defaultDir: m.defaultDir, auth: m.auth ?? { state: 'ok' }, stale: !!m.stale, staleAt: m.staleAt, update: m.update, remote: m.remote, device: m.device })
+      Object.assign(M, { sessions: own(m.sessions), settings: m.settings, usage: m.usage, loaded: true, platform: m.platform, home: m.home, defaultDir: m.defaultDir, auth: m.auth ?? { state: 'ok' }, stale: !!m.stale, staleAt: m.staleAt, update: m.update, remote: m.remote, device: m.device, listen: m.listen })
       if (looks) applyAppearance(m.settings.appearance)
       if (state.restarting === machine) state.restarting = null
       // An agent's desk (server/agent.ts) and who this browser is: the page's own machine says.
@@ -576,6 +577,7 @@ function onServer(m: ServerMsg, machine: string) {
       if (looks) applyAppearance(m.settings.appearance)
       break
     case 'usage': M.usage = m.usage; break
+    case 'listen': M.listen = m.listen; break
     case 'tasks': M.tasks = m.tasks; break
     case 'people': if (!machine) { state.people = m.people; state.viewing = m.viewing ?? {} } break
     case 'taken': if (!machine && m.login === state.me?.login) takenLive(g(m.sessionId), m.rev); break

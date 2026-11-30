@@ -29,6 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
+import { listenStatus, setTarget, workerSeen, cleanSegments, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -221,6 +222,7 @@ function broadcast(msg: ServerMsg) {
   const s = JSON.stringify(msg)
   for (const ws of sockets) if (ws.readyState === ws.OPEN) ws.send(s)
 }
+const broadcastListen = () => broadcast({ type: 'listen', listen: listenStatus() })
 let metaTimer: NodeJS.Timeout | null = null
 function metaChanged() {
   saveSessions(metas)
@@ -1254,6 +1256,29 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     return sendFile(req, res, file, size, head)
     return
   }
+  // Listen (server/listen.ts): the listener asks which session listens, and posts what it heard.
+  if (a === 'listen') {
+    if (!settings.listen) throw new HttpError(404, 'Listen is off: turn it on with "listen": true in settings')
+    if (method === 'GET' && !id) {
+      const worker = req.headers['x-listen-worker']
+      if (typeof worker === 'string' && worker) { workerSeen(worker.slice(0, 80)); broadcastListen() }
+      return send(res, 200, listenStatus())
+    }
+    if (method === 'POST' && id === 'target') {
+      const t = (await json(req)).target
+      setTarget(typeof t === 'string' && sessions.has(t) ? t : null)
+      broadcastListen()
+      return send(res, 200, listenStatus())
+    }
+    // Segments for a session that stopped listening still go in: they were said while it listened.
+    if (method === 'POST' && id === 'segments') {
+      const body = await json(req)
+      const s = sessions.get(String(body.target ?? ''))
+      if (!s) throw new HttpError(404, 'No such session')
+      for (const seg of cleanSegments(body.segments)) s.speech(seg)
+      return send(res, 200, { ok: true })
+    }
+  }
   if (a === 'tasks') {
     if (!id && method === 'GET') return send(res, 200, allTasks())
     if (id && b === 'log' && method === 'GET') { const f = url.searchParams.get('from'); return send(res, 200, readLog(id, f == null ? undefined : Number(f))) }
@@ -1370,6 +1395,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       ...(Number.isFinite(body.cacheGuard) && body.cacheGuard >= 0 ? { cacheGuard: Math.round(body.cacheGuard) } : {}),
       ...(typeof body.notes === 'boolean' ? { notes: body.notes } : {}),
       ...(typeof body.estimates === 'boolean' ? { estimates: body.estimates } : {}),
+      ...(typeof body.listen === 'boolean' ? { listen: body.listen } : {}),
       ...(Number.isFinite(body.keepWarmHours) && body.keepWarmHours >= 0 ? { keepWarmHours: Math.min(48, body.keepWarmHours) } : {}),
       ...(Number.isFinite(body.keepWarmMax) && body.keepWarmMax > 0 ? { keepWarmMax: Math.round(body.keepWarmMax) } : {}),
       ...(Number.isFinite(body.keepWarmUsage) && body.keepWarmUsage > 0 ? { keepWarmUsage: Math.min(100, body.keepWarmUsage) } : {}),
@@ -1793,6 +1819,9 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       let p: Part[] = [...held.flatMap((h) => h.parts), ...along, ...own]
       // Messages from other sessions that waited on it go in with this one.
       if (s.meta.pendingCritical) p = [...p, ...takeMail(s)]
+      // What was said in the room since Claude last heard goes first, so the message can refer to it.
+      const heard = command ? null : speechPart(s.getEvents())
+      if (heard) p = [heard, ...p]
       // The lead's drafts that went with your reply.
       if (Array.isArray(body.inbox) && body.inbox.length) { s.meta.inbox = s.meta.inbox.filter((i) => !body.inbox.includes(i.id)); metaChanged() }
       reopen(s)
@@ -1811,6 +1840,14 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
         s.meta.live = []; metaChanged()
       }
       return send(res, 200, { ok: true })
+    }
+    // Send what was said in the room since Claude last heard, with no message of yours.
+    case 'speech': {
+      const heard = speechPart(s.getEvents())
+      if (!heard) return send(res, 200, { ok: true, sent: 0 })
+      reopen(s)
+      s.send([heard], { from: 'listen' })
+      return send(res, 200, { ok: true, sent: heard.n })
     }
     // What this person is writing now, as they write it: everyone sees it (meta.live).
     case 'live': {
@@ -2056,7 +2093,7 @@ server.on('upgrade', (req, socket, head) => {
       else viewing.delete(ws)
       broadcast(peopleMsg())
     })
-    ws.send(JSON.stringify({ type: 'hello', sessions: metas(), settings, usage, platform: process.platform, home: os.homedir(), defaultDir: DEFAULT_DIR, auth: authState(), stale, staleAt, update: updateStatus(), remote: remoteStatus(), device: deviceType(), agent: agentInfo(), me: personOf(req), askName: ASK_NAME, billing: billing(), billingNote: billingNote() } satisfies ServerMsg))
+    ws.send(JSON.stringify({ type: 'hello', sessions: metas(), settings, usage, platform: process.platform, home: os.homedir(), defaultDir: DEFAULT_DIR, auth: authState(), stale, staleAt, update: updateStatus(), remote: remoteStatus(), device: deviceType(), agent: agentInfo(), me: personOf(req), askName: ASK_NAME, billing: billing(), billingNote: billingNote(), ...(settings.listen ? { listen: listenStatus() } : {}) } satisfies ServerMsg))
     ws.send(JSON.stringify({ type: 'tasks', tasks: allTasks() } satisfies ServerMsg))
     ws.send(JSON.stringify(artifactsMsg()))
     broadcast(peopleMsg())

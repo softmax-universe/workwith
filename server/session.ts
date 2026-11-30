@@ -139,6 +139,11 @@ export class Session {
     this.record('notice', { text, level, ...extra })
   }
 
+  // A segment of speech from the listener (server/listen.ts): in the timeline, not yet to Claude.
+  speech(seg: { text: string; t0: number; t1: number; speaker?: string }) {
+    this.record('speech', seg)
+  }
+
   private refresh() {
     const m = this.meta
     let s: Status
@@ -726,6 +731,7 @@ export class Session {
       }
       else if (e.t === 'permission') lines.push(`  [waiting for permission: ${e.toolName}]`)
       else if (e.t === 'notice' && e.level !== 'info') lines.push(`  [${e.level}: ${e.text}]`)
+      else if (e.t === 'speech') lines.push(`ROOM${e.speaker ? ` (${e.speaker})` : ''}: ${e.text}`)
     }
     const s = withoutImages(lines.join('\n'))
     return s.length > maxChars ? '…' + s.slice(-maxChars) : s

@@ -24,6 +24,7 @@ import { MediaLine, SHOW_FILE } from './MediaLine.tsx'
 import { WithPastes } from './Paste.tsx'
 import { openFile } from './FileBrowser.tsx'
 import { baseName } from './FileView.tsx'
+import { SpeechLine } from './ListenBar.tsx'
 
 type PermEvent = Extract<Event, { t: 'permission' }>
 type Folded = {
@@ -488,6 +489,7 @@ function ItemView({ sid, item, f }: { sid: string; item: Item; f: Folded }) {
   switch (e.t) {
     case 'user': return <UserTurn sid={sid} e={e} />
     case 'permission': return <PermissionCard sid={sid} e={e} resolution={f.resolved.get(e.requestId)} />
+    case 'speech': return <SpeechLine e={e} />
     case 'notice': return <div className={`notice ${e.level}`} title={fullTime(e.ts)}>{e.text.length > 600 ? <details><summary>{e.text.split('\n')[0].slice(0, 120)}</summary><pre>{e.text}</pre></details> : e.text}</div>
     // Where the turn hands back to you: a line with the time it ended.
     case 'result': return e.isError ? <div className="notice error" title={fullTime(e.ts)}>{e.text ?? 'The turn ended with an error.'}</div>
@@ -796,6 +798,8 @@ function repliesSummary(parts: Part[]): string {
   const out: string[] = []
   const add = (k: number, one: string, many: string) => { if (k) out.push(`${k} ${k === 1 ? one : many}`) }
   add(verdicts, 'verdict', 'verdicts'); add(comments + lines, 'comment', 'comments'); add(reactions.length, 'reaction', 'reactions'); add(n('answer'), 'answer', 'answers'); add(done, 'done', 'done'); add(checks, 'tick', 'ticks'); add(dismissed, 'dismissed', 'dismissed')
+  const heard = parts.reduce((s, p) => s + (p.kind === 'speech' ? p.n : 0), 0)
+  add(heard, 'line of speech', 'lines of speech')
   return out.join(', ')
 }
 

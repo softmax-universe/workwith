@@ -1875,3 +1875,13 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .report-modal { display: flex; flex-direction: column; gap: 10px; width: min(560px, 92vw); }
 .report-modal input, .report-modal textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .report-modal textarea { resize: vertical; min-height: 120px; }
+
+/* Listen (ListenBar.tsx): the bar above the composer, and the room's speech in the timeline. */
+.listen-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 24px 6px 72px; font-size: calc(12px * var(--fs, 1)); border-top: 1px solid var(--line); }
+.listen-bar .link, .listen-dot { display: inline-flex; align-items: center; gap: 5px; }
+.listen-bar.on .listen-dot { color: var(--bad); }
+.listen-bar.on .listen-dot .icon { animation: listen-pulse 1.6s ease-in-out infinite; }
+@keyframes listen-pulse { 50% { opacity: .35; } }
+.speech-line { font-size: calc(13px * var(--fs, 1)); color: var(--muted); margin: 2px 0; padding-left: 10px; border-left: 2px solid var(--line); }
+.speech-line .speech-time { font-variant-numeric: tabular-nums; margin-right: 8px; opacity: .7; }
+@media (max-width: 720px) { .listen-bar { padding-left: 14px; padding-right: 14px; } }

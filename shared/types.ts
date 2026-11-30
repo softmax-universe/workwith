@@ -189,6 +189,9 @@ export type Part = ({ by?: Person }) & (
   | { kind: 'review'; text: string; files: FileVerdict[]; comments: LineComment[]; images?: ImageRef[] }
   // A message from another session (see Mail); relation: what the sender is to this session.
   | { kind: 'mail'; text: string; id: string; from: string; title: string; relation?: 'parent' | 'child'; replyTo?: { id: string; text: string }; idle?: boolean; decided?: boolean; endTurn?: boolean; images?: ImageRef[] }
+  // What was said in the room since the last one went (server/listen.ts): the speech events
+  // from seq `from` to `upTo`, as the text Claude gets.
+  | { kind: 'speech'; text: string; from: number; upTo: number; n: number; images?: ImageRef[] }
 )
 
 // Replies someone held for a joint turn instead of sending them: they wait on the
@@ -219,6 +222,9 @@ export type Event =
   | E<'permission_resolved', { requestId: string; resolution: 'allow' | 'always' | 'deny' | 'cancelled' }>
   | E<'notice', { text: string; level: 'info' | 'warn' | 'error'; task?: string }>   // task: the id of a task that ended
   | E<'result', { durationMs: number; isError: boolean; text?: string }>
+  // One segment of speech in the room, from the listener (server/listen.ts); t0, t1: when it
+  // was said (ms). Claude gets it only with a message (a 'speech' part).
+  | E<'speech', { text: string; t0: number; t1: number; speaker?: string }>
 
 // Claude Code's login: 'pending' while `claude auth login` waits for you (url: its sign-in page).
 export type AuthState = { state: 'ok' | 'needed' | 'pending' | 'failed'; url?: string; error?: string }
@@ -259,6 +265,9 @@ export type Settings = {
   // on them. owners: logins (proxy or GitHub) whose straightforward issues ship by themselves.
   // codeRepo: the code's repo, for links. checkout: the clone that worktrees come from.
   // Unset: workwith.json's (server/store.ts); null: no issues on this desk.
+  // Listen (server/listen.ts): a listener on a machine in the room transcribes speech into
+  // the session you choose. Off unless set.
+  listen?: boolean
   issues?: {
     repo: string; loop?: boolean; owners?: string[]; codeRepo?: string; checkout?: string
     dailyPushes?: number; issueUsd?: number; maxDiff?: number; parallel?: number
@@ -268,12 +277,15 @@ export type Settings = {
 // What a page tells its server over the socket: the session it shows while it is in view (null: none).
 export type ClientMsg = { type: 'viewing'; sessionId: string | null }
 
+// Which session the listener transcribes into (null: none), and the listener that asked last.
+export type ListenStatus = { target: string | null; worker?: { name: string; seen: number } }
+
 export type ServerMsg =
   // defaultDir: the folder the new session dialog starts in (CODINGER_DEFAULT_DIR, else your home).
   // agent: set when Codinger runs as one agent's desk; me: who this browser is, per the proxy;
   // billing: 'api' when Claude Code bills per token (Bedrock, Vertex), so there are no plan limits.
   | { type: 'hello'; sessions: SessionMeta[]; settings: Settings; usage: Usage; platform: string; home: string; defaultDir?: string; auth: AuthState; stale?: boolean; staleAt?: number; update?: UpdateStatus; remote?: RemoteStatus; device?: 'laptop' | 'desktop'
-      agent?: AgentInfo; me?: Person | null; askName?: boolean; billing?: 'api' | 'plan'; billingNote?: string }
+      agent?: AgentInfo; me?: Person | null; askName?: boolean; billing?: 'api' | 'plan'; billingNote?: string; listen?: ListenStatus }
   // Billing moved between the plan and per-token (CODINGER_BILLING=fallback); note: why it's per token.
   | { type: 'billing'; billing: 'api' | 'plan'; note?: string }
   | { type: 'device'; device: 'laptop' | 'desktop' }
@@ -293,6 +305,7 @@ export type ServerMsg =
   | { type: 'truncate'; sessionId: string; seq: number }
   | { type: 'usage'; usage: Usage }
   | { type: 'settings'; settings: Settings }
+  | { type: 'listen'; listen: ListenStatus }
   | { type: 'tasks'; tasks: Task[] }
   // Who has this page open now, once each (only people Codinger can name).
   // viewing: the sessions each person has open on a page in view now, by login.

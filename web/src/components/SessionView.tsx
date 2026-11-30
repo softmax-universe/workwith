@@ -9,6 +9,7 @@ import { dragToGroup } from './Sidebar.tsx'
 import { RichInput } from './Inputs.tsx'
 import { Who } from './Who.tsx'
 import { Transcript } from './Transcript.tsx'
+import { ListenBar } from './ListenBar.tsx'
 import { ItemCount } from './AttentionPanel.tsx'
 import { hasPreview } from './Artifacts.tsx'
 import { SidePanel } from './SidePanel.tsx'
@@ -756,6 +757,7 @@ export function SessionView({ id, extra }: { id: string; extra?: React.ReactNode
         <DropZone m={m}>
           {(attachRef) => <>
             <Transcript sid={id} />
+            <ListenBar m={m} />
             <Composer m={m} attachRef={attachRef} />
           </>}
         </DropZone>

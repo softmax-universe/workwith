@@ -62,3 +62,4 @@ const Logo = ({ os, x, y, size }: { os: string; x: number; y: number; size: numb
   : null
 export const LaptopIcon = (p: P & { os: string }) => <Svg {...p}><rect x="2.5" y="2.5" width="11" height="8" rx="1" /><path d="M1 13h14" /><Logo os={p.os} x={8} y={6.5} size={5.6} /></Svg>
 export const DesktopIcon = (p: P & { os: string }) => <Svg {...p}><rect x="1.5" y="1.5" width="13" height="9.5" rx="1" /><path d="M8 11v2.5M5 14h6" /><Logo os={p.os} x={8} y={6.25} size={6.4} /></Svg>
+export const MicIcon = (p: P) => <Svg {...p}><rect x="6" y="1.75" width="4" height="7.5" rx="2" /><path d="M3.5 7.5a4.5 4.5 0 009 0M8 12v2.25" /></Svg>
