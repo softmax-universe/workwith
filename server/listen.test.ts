@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { unheard } from '../shared/listen.ts'
-import { cleanRoom, cleanSegments, fixSpeech, speechPart } from './listen.ts'
+import { cleanRoom, cleanSegments, fixSpeech, namedLines, speechPart } from './listen.ts'
 import type { Event } from '../shared/types.ts'
 
 const speech = (seq: number, text: string): Event => ({ seq, ts: seq, t: 'speech', text, t0: seq * 1000, t1: seq * 1000 + 500 })
@@ -58,4 +58,11 @@ test('a fix changes the line; a fix of a line Claude heard goes along as a note,
   assert.equal(p.n, 0); assert.match(p.text, /"b" is "be"/)
   ev.push(user(4, [p]), speech(5, 'c'))
   assert.deepEqual(unheard(ev).map((e) => e.seq), [5])
+})
+
+test('a name for one line wins over its voice, and the listener gets it by t0', () => {
+  const ev: Event[] = [{ seq: 1, ts: 1, t: 'speech', text: 'a', t0: 1000, t1: 1500, cluster: 'x1-1' }, { seq: 2, ts: 2, t: 'speech', text: 'b', t0: 2000, t1: 2500, cluster: 'x1-1' }]
+  const m: any = { speakers: { 'x1-1': 'Alex Example' }, speechWho: { 2: 'Kim Example' } }
+  assert.match(speechPart(ev, m)!.text, /Alex Example: a\n.*Kim Example: b$/)
+  assert.deepEqual(namedLines(m, ev), [{ t0: 2000, name: 'Kim Example' }])
 })

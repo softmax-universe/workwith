@@ -96,6 +96,9 @@ export type SessionMeta = {
   // Your fixes of what the listener heard, by the seq of the speech event (the event keeps its text);
   // speechTold: fixes of lines Claude already heard, which go to Claude with the next message.
   speechFixes?: Record<string, string>
+  // Names you gave single lines (by seq), over the name of their voice: the listener moves
+  // each line's voice to that person's, which splits a voice that took two people.
+  speechWho?: Record<string, string>
   speechTold?: { seq: number; from: string; to: string }[]
   // Who wrote in it, by login, when Codinger knows people apart (Person): their name, and when
   // they last sent something. The sidebar shows the sessions you were in, and who else is in one now.

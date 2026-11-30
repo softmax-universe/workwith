@@ -42,12 +42,12 @@ const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8)
 
 // The part that takes the unheard speech to Claude, with your fixes of lines it heard before;
 // null when there is neither. The caller clears meta.speechTold when it sends the part.
-export function speechPart(events: Event[], m: Pick<SessionMeta, 'speakers' | 'speechFixes' | 'speechTold'>): SpeechPart | null {
+export function speechPart(events: Event[], m: Pick<SessionMeta, 'speakers' | 'speechWho' | 'speechFixes' | 'speechTold'>): SpeechPart | null {
   const segs = unheard(events), told = m.speechTold ?? []
   if (!segs.length && !told.length) return null
   const out: string[] = []
   if (segs.length) {
-    const lines = segs.map((s) => { const who = speakerOf(s, m.speakers); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}` })
+    const lines = segs.map((s) => { const who = speakerOf(s, m); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}` })
     out.push(`[Codinger] Speech in the room, ${clock(segs[0].t0)}–${clock(segs.at(-1)!.t1)}, from live speech recognition. It can mishear words. Names come from voice-prints or from the user; a name with "?" is a guess, and "Speaker 2" is a voice with no name yet:\n${lines.join('\n')}`)
   }
   if (told.length) out.push(`[Codinger] The user fixed lines of speech you heard before:\n${told.map((t) => `- "${t.from}" is "${t.to}"`).join('\n')}`)
@@ -75,4 +75,11 @@ export function cleanRoom(raw: any): Room {
   const count = Math.round(Number(raw?.count))
   const names = Array.isArray(raw?.names) ? [...new Set(raw.names.map((n: unknown) => String(n).trim().slice(0, 80)).filter(Boolean))] as string[] : []
   return { ...(count >= 1 && count <= 50 ? { count } : {}), ...(names.length ? { names: names.slice(0, 50) } : {}) }
+}
+
+// The lines you named, for the listener: by the time it gave them (t0), which it knows them by.
+export function namedLines(m: SessionMeta | undefined, events: Event[]): { t0: number; name: string }[] {
+  const who = m?.speechWho
+  if (!who) return []
+  return events.flatMap((e) => e.t === 'speech' && who[e.seq] ? [{ t0: e.t0, name: who[e.seq] }] : [])
 }

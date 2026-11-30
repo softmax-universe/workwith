@@ -19,10 +19,11 @@ export function unheard(events: Event[]): Speech[] {
   return out.reverse()
 }
 
-// The name a line shows and Claude gets: yours for its voice, else the listener's guess, else
-// "Speaker 3" (cluster ids end in the voice's number).
-export function speakerOf(e: { speaker?: string; cluster?: string }, names?: Record<string, string>): string | null {
-  if (e.cluster && names?.[e.cluster]) return names[e.cluster]
+// The name a line shows and Claude gets: yours for the line, else yours for its voice, else the
+// listener's guess, else "Speaker 3" (cluster ids end in the voice's number).
+export function speakerOf(e: { seq: number; speaker?: string; cluster?: string }, m?: { speakers?: Record<string, string>; speechWho?: Record<string, string> }): string | null {
+  if (m?.speechWho?.[e.seq]) return m.speechWho[e.seq]
+  if (e.cluster && m?.speakers?.[e.cluster]) return m.speakers[e.cluster]
   if (e.speaker) return e.speaker
   return e.cluster ? `Speaker ${e.cluster.split('-').pop()}` : null
 }

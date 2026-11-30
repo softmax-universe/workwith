@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { keepListenIn, listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, fixSpeech, speechPart } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -1264,8 +1264,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       const worker = req.headers['x-listen-worker']
       if (typeof worker === 'string' && worker) { workerSeen(worker.slice(0, 80)); broadcastListen() }
       // The listener also gets the names you gave its voices, and who is in the room.
-      const t = listenStatus().target, m = t ? sessions.get(t)?.meta : undefined
-      return send(res, 200, { ...listenStatus(), speakers: m?.speakers ?? {}, room: m?.room ?? {} })
+      const t = listenStatus().target, ls = t ? sessions.get(t) : undefined
+      return send(res, 200, { ...listenStatus(), speakers: ls?.meta.speakers ?? {}, room: ls?.meta.room ?? {}, lines: ls ? namedLines(ls.meta, ls.getEvents()) : [] })
     }
     if (method === 'POST' && id === 'target') {
       const t = (await json(req)).target
@@ -1847,6 +1847,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     // A name for one of the listener's voices ('' takes it away); the listener uses it from then on.
     case 'speakers': {
       const cluster = String(body.cluster ?? '').slice(0, 40), name = String(body.name ?? '').trim().slice(0, 80)
+      // One line only (seq): its name, over its voice's.
+      if (body.seq != null) {
+        const { [String(body.seq)]: _was, ...others } = s.meta.speechWho ?? {}
+        s.meta.speechWho = name ? { ...others, [String(body.seq)]: name } : others
+        metaChanged()
+        return send(res, 200, { ok: true })
+      }
       if (!cluster) throw new HttpError(400, 'Which voice?')
       const { [cluster]: _old, ...rest } = s.meta.speakers ?? {}
       s.meta.speakers = name ? { ...rest, [cluster]: name } : rest

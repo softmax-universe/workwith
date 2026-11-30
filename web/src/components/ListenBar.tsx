@@ -52,13 +52,17 @@ export function ListenBar({ m }: { m: SessionMeta }) {
 export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'speech' }> }) {
   const st = useStore()
   const m = st.sessions.find((x) => x.id === sid)
-  const who = speakerOf(e, m?.speakers)
+  const who = speakerOf(e, m)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
-  const save = () => {
+  // Enter or "Every line": the name of the voice. "Only this line": this line's, and the listener
+  // moves its voice to that person, to split a voice that took two people.
+  const save = (line = false) => {
     setEditing(false)
-    if (e.cluster && name.trim() !== (m?.speakers?.[e.cluster] ?? '')) void api(`/api/sessions/${sid}/speakers`, 'POST', { cluster: e.cluster, name: name.trim() })
+    if (line) { if (name.trim() !== (m?.speechWho?.[e.seq] ?? '')) void api(`/api/sessions/${sid}/speakers`, 'POST', { seq: e.seq, cluster: e.cluster, name: name.trim() }) }
+    else if (e.cluster && name.trim() !== (m?.speakers?.[e.cluster] ?? '')) void api(`/api/sessions/${sid}/speakers`, 'POST', { cluster: e.cluster, name: name.trim() })
   }
+  const lineNamed = !!m?.speechWho?.[e.seq]
   const known = [...new Set([...(m?.room?.names ?? []), ...Object.values(m?.speakers ?? {})])]
   // A click on the text fixes what the listener misheard; Claude gets the fixed text.
   const text = speechText(e, m?.speechFixes)
@@ -72,11 +76,15 @@ export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'sp
     <div className="speech-line" title={new Date(e.t0).toLocaleString()}>
       <span className="speech-time">{new Date(e.t0).toTimeString().slice(0, 5)}</span>
       {editing
-        ? <><input className="speech-name-edit" autoFocus list={`speakers-${sid}`} value={name} placeholder="Name" onChange={(x) => setName(x.target.value)} onBlur={save}
-            onKeyDown={(x) => { if (x.key === 'Enter') save(); if (x.key === 'Escape') setEditing(false) }} />
-          <datalist id={`speakers-${sid}`}>{known.map((n) => <option key={n} value={n} />)}</datalist></>
+        ? <span className="speech-name-box" onBlur={(x) => { if (!x.currentTarget.contains(x.relatedTarget as Node)) setEditing(false) }}>
+            <input className="speech-name-edit" autoFocus list={`speakers-${sid}`} value={name} placeholder="Name" onChange={(x) => setName(x.target.value)}
+              onKeyDown={(x) => { if (x.key === 'Enter') save(x.shiftKey); if (x.key === 'Escape') setEditing(false) }} />
+            <datalist id={`speakers-${sid}`}>{known.map((n) => <option key={n} value={n} />)}</datalist>
+            <button className="link" title="Enter" onClick={() => save(false)}>Every line of this voice</button>
+            <button className="link" title="Shift+Enter: this line goes to that person, and the listener learns its voice" onClick={() => save(true)}>Only this line</button>
+          </span>
         : who && (e.cluster
-          ? <button className={`speech-name${e.cluster && m?.speakers?.[e.cluster] ? ' named' : ''}`} title="Name this voice" onClick={() => { setName(m?.speakers?.[e.cluster!] ?? e.speaker?.replace(/\?$/, '') ?? ''); setEditing(true) }}>{who}</button>
+          ? <button className={`speech-name${(e.cluster && m?.speakers?.[e.cluster]) || lineNamed ? ' named' : ''}${lineNamed ? ' line' : ''}`} title={lineNamed ? 'Named for this line only' : 'Name this voice'} onClick={() => { setName(m?.speechWho?.[e.seq] ?? m?.speakers?.[e.cluster!] ?? e.speaker?.replace(/\?$/, '') ?? ''); setEditing(true) }}>{who}</button>
           : <b className="speech-name">{who}</b>)}
       {' '}{fixing
         ? <textarea className="speech-fix-edit" autoFocus rows={2} value={fix} onChange={(x) => setFix(x.target.value)} onBlur={saveFix}
