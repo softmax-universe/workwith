@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
-import { speakerOf, speechText, unheard, type SpeechPart } from '../shared/listen.ts'
+import { speakerOf, speechText, unheard, voiceNumbers, type SpeechPart } from '../shared/listen.ts'
 
 // The session that listens survives a restart of Codinger (a listener in the room goes on):
 // index.ts names the file it is kept in.
@@ -47,8 +47,9 @@ export function speechPart(events: Event[], m: Pick<SessionMeta, 'speakers' | 's
   if (!segs.length && !told.length) return null
   const out: string[] = []
   if (segs.length) {
-    const lines = segs.map((s) => { const who = speakerOf(s, m); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}` })
-    out.push(`[Codinger] Speech in the room, ${clock(segs[0].t0)}–${clock(segs.at(-1)!.t1)}, from live speech recognition. It can mishear words. Names come from voice-prints or from the user; a name with "?" is a guess, and "Speaker 2" is a voice with no name yet:\n${lines.join('\n')}`)
+    const voices = voiceNumbers(events)
+    const lines = segs.map((s) => { const who = speakerOf(s, m, voices); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}` })
+    out.push(`[Codinger] Speech in the room, ${clock(segs[0].t0)}–${clock(segs.at(-1)!.t1)}, from live speech recognition. It can mishear words. Names come from voice-prints or from the user; a name with "?" is a guess, "Speaker 2" is a voice with no name yet, and "Someone" is a voice heard only once so far:\n${lines.join('\n')}`)
   }
   if (told.length) out.push(`[Codinger] The user fixed lines of speech you heard before:\n${told.map((t) => `- "${t.from}" is "${t.to}"`).join('\n')}`)
   return { kind: 'speech', text: out.join('\n\n'), from: segs[0]?.seq ?? 0, upTo: segs.at(-1)?.seq ?? -1, n: segs.length }

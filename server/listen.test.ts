@@ -37,7 +37,17 @@ test('a voice shows your name for it, else the listener guess, else its number',
     { seq: 3, ts: 3, t: 'speech', text: 'c', t0: 3000, t1: 3500, cluster: 'x1-3' },
   ]
   const p = speechPart(ev, { speakers: { 'x1-1': 'Alex Example' } })!
-  assert.match(p.text, /\] Alex Example: a\n.*\] Sam Example\?: b\n.*\] Speaker 3: c$/)
+  assert.match(p.text, /\] Alex Example: a\n.*\] Sam Example\?: b\n.*\] Someone: c$/)
+})
+
+test('a voice with no name gets a number from its second line on; before that it is "Someone"', () => {
+  const v = (seq: number, cluster: string, speaker?: string): Event => ({ seq, ts: seq, t: 'speech', text: String(seq), t0: seq * 1000, t1: seq * 1000 + 500, cluster, ...(speaker ? { speaker } : {}) })
+  const ev = [v(1, 'r-7'), v(2, 'r-40'), v(3, 'r-9', 'Sam Example?'), v(4, 'r-9', 'Sam Example?'), v(5, 'r-40'), v(6, 'r-7'), v(7, 'r-3')]
+  const p = speechPart(ev, {})!
+  assert.match(p.text, /\] Speaker 2: 1\n.*\] Speaker 1: 2\n.*\] Sam Example\?: 3\n.*\] Sam Example\?: 4\n.*\] Speaker 1: 5\n.*\] Speaker 2: 6\n.*\] Someone: 7$/)
+  // A name you give does not move the other numbers; a voice that comes back later gets the next one.
+  ev.push(v(8, 'r-3'))
+  assert.match(speechPart(ev, { speakers: { 'r-40': 'Alex Example' } })!.text, /\] Speaker 2: 1\n.*\] Alex Example: 2\n(.*\n){4}.*\] Speaker 3: 7\n.*\] Speaker 3: 8$/)
 })
 
 test('cleanRoom keeps a sane count and unique names', () => {

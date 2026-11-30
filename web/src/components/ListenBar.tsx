@@ -4,12 +4,14 @@
 
 import { useEffect, useState } from 'react'
 import { api, localId, machineOf, useStore } from '../store.ts'
-import { speakerOf, speechText, unheard } from '../../../shared/listen.ts'
+import { speakerOf, speechText, unheard, voiceNumbers } from '../../../shared/listen.ts'
 import type { Event, SessionMeta } from '../../../shared/types.ts'
 import { MicIcon } from './Icons.tsx'
 
 // A listener that asked within this long still runs: it asks every 1.5 s.
 const ALIVE_MS = 10_000
+// This many voices with no name, and no room: ask who is here.
+const LOOSE = 6
 
 export function ListenBar({ m }: { m: SessionMeta }) {
   const st = useStore()
@@ -23,6 +25,9 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   const other = status.target && !here ? st.sessions.find((s) => localId(s.id) === status.target && machineOf(s.id) === machineOf(m.id)) : null
   const alive = !!status.worker && now - status.worker.seen < ALIVE_MS
   const waiting = unheard(st.events[m.id] ?? []).length
+  // Many voices with no name, and nobody said who is here: the listener splits people. The room's
+  // count and names stop that.
+  const loose = !m.room?.count && !m.room?.names?.length ? [...voicesOf(st.events[m.id] ?? []).keys()].filter((c) => !m.speakers?.[c]).length : 0
   const target = (t: string | null) => void api('/api/listen/target', 'POST', { target: t }, machineOf(m.id))
   if (!here && !waiting) return (
     <div className="listen-bar" data-pid="listen-bar">
@@ -40,10 +45,18 @@ export function ListenBar({ m }: { m: SessionMeta }) {
       {waiting > 0 && <button className="link" onClick={() => void api(`/api/sessions/${m.id}/speech`, 'POST', {})}>Send now</button>}
       {here && (room
         ? <RoomEdit m={m} onDone={() => setRoom(false)} />
-        : <button className="link" title="How many people are in the room, and who" onClick={() => setRoom(true)}>{roomLabel(m)}</button>)}
+        : <button className={`link${loose >= LOOSE ? ' listen-loose' : ''}`} title="How many people are in the room, and who" onClick={() => setRoom(true)}>{loose >= LOOSE ? `${loose} voices with no name. Who is here?` : roomLabel(m)}</button>)}
       {here && <button className="link" onClick={() => target(null)}>Stop</button>}
     </div>
   )
+}
+
+// The numbers of a session's voices, made once for each new list of events.
+const numbered = new WeakMap<Event[], Map<string, number>>()
+function voicesOf(events: Event[]) {
+  let voices = numbered.get(events)
+  if (!voices) numbered.set(events, voices = voiceNumbers(events))
+  return voices
 }
 
 // The speech of the room in the timeline: one line each, with the time and who spoke. A click on
@@ -52,7 +65,7 @@ export function ListenBar({ m }: { m: SessionMeta }) {
 export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'speech' }> }) {
   const st = useStore()
   const m = st.sessions.find((x) => x.id === sid)
-  const who = speakerOf(e, m)
+  const who = speakerOf(e, m, voicesOf(st.events[sid] ?? []))
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   // Enter or "Every line": the name of the voice. "Only this line": this line's, and the listener
