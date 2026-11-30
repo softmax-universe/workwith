@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import { api, localId, machineOf, useStore } from '../store.ts'
-import { speakerOf, unheard } from '../../../shared/listen.ts'
+import { speakerOf, speechText, unheard } from '../../../shared/listen.ts'
 import type { Event, SessionMeta } from '../../../shared/types.ts'
 import { MicIcon } from './Icons.tsx'
 
@@ -60,6 +60,14 @@ export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'sp
     if (e.cluster && name.trim() !== (m?.speakers?.[e.cluster] ?? '')) void api(`/api/sessions/${sid}/speakers`, 'POST', { cluster: e.cluster, name: name.trim() })
   }
   const known = [...new Set([...(m?.room?.names ?? []), ...Object.values(m?.speakers ?? {})])]
+  // A click on the text fixes what the listener misheard; Claude gets the fixed text.
+  const text = speechText(e, m?.speechFixes)
+  const [fixing, setFixing] = useState(false)
+  const [fix, setFix] = useState('')
+  const saveFix = () => {
+    setFixing(false)
+    if (fix.trim() !== text) void api(`/api/sessions/${sid}/speech-fix`, 'POST', { seq: e.seq, text: fix.trim() })
+  }
   return (
     <div className="speech-line" title={new Date(e.t0).toLocaleString()}>
       <span className="speech-time">{new Date(e.t0).toTimeString().slice(0, 5)}</span>
@@ -70,7 +78,10 @@ export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'sp
         : who && (e.cluster
           ? <button className={`speech-name${e.cluster && m?.speakers?.[e.cluster] ? ' named' : ''}`} title="Name this voice" onClick={() => { setName(m?.speakers?.[e.cluster!] ?? e.speaker?.replace(/\?$/, '') ?? ''); setEditing(true) }}>{who}</button>
           : <b className="speech-name">{who}</b>)}
-      {' '}{e.text}
+      {' '}{fixing
+        ? <textarea className="speech-fix-edit" autoFocus rows={2} value={fix} onChange={(x) => setFix(x.target.value)} onBlur={saveFix}
+            onKeyDown={(x) => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); saveFix() } if (x.key === 'Escape') setFixing(false) }} />
+        : <span className={`speech-text${text !== e.text ? ' fixed' : ''}`} title={text !== e.text ? `Heard: ${e.text}` : 'Click to fix what the listener heard'} onClick={() => { setFix(text); setFixing(true) }}>{text}</span>}
     </div>
   )
 }

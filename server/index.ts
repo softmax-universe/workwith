@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, speechPart } from './listen.ts'
+import { listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, fixSpeech, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -1822,8 +1822,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       // Messages from other sessions that waited on it go in with this one.
       if (s.meta.pendingCritical) p = [...p, ...takeMail(s)]
       // What was said in the room since Claude last heard goes first, so the message can refer to it.
-      const heard = command ? null : speechPart(s.getEvents(), s.meta.speakers)
-      if (heard) p = [heard, ...p]
+      const heard = command ? null : speechPart(s.getEvents(), s.meta)
+      if (heard) { p = [heard, ...p]; s.meta.speechTold = undefined }
       // The lead's drafts that went with your reply.
       if (Array.isArray(body.inbox) && body.inbox.length) { s.meta.inbox = s.meta.inbox.filter((i) => !body.inbox.includes(i.id)); metaChanged() }
       reopen(s)
@@ -1852,12 +1852,19 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       metaChanged()
       return send(res, 200, { ok: true })
     }
+    // Your fix of a line of speech ('' or the heard text: back to what the listener heard).
+    case 'speech-fix': {
+      if (!fixSpeech(s.meta, s.getEvents(), Number(body.seq), String(body.text ?? '').slice(0, 4000))) throw new HttpError(404, 'No such line')
+      metaChanged()
+      return send(res, 200, { ok: true })
+    }
     // Who is in the room: how many people, and their names.
     case 'room': { s.meta.room = cleanRoom(body); metaChanged(); return send(res, 200, { ok: true }) }
     // Send what was said in the room since Claude last heard, with no message of yours.
     case 'speech': {
-      const heard = speechPart(s.getEvents(), s.meta.speakers)
+      const heard = speechPart(s.getEvents(), s.meta)
       if (!heard) return send(res, 200, { ok: true, sent: 0 })
+      s.meta.speechTold = undefined
       reopen(s)
       s.send([heard], { from: 'listen' })
       return send(res, 200, { ok: true, sent: heard.n })

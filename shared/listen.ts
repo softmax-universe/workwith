@@ -10,7 +10,8 @@ export function unheard(events: Event[]): Speech[] {
   let from = 0
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]
-    const p = e.t === 'user' ? e.parts.find((x): x is SpeechPart => x.kind === 'speech') : undefined
+    // A part with only fixes (n: 0) took no lines.
+    const p = e.t === 'user' ? e.parts.find((x): x is SpeechPart => x.kind === 'speech' && x.n > 0) : undefined
     if (p) { from = p.upTo + 1; break }
   }
   const out: Speech[] = []
@@ -25,3 +26,6 @@ export function speakerOf(e: { speaker?: string; cluster?: string }, names?: Rec
   if (e.speaker) return e.speaker
   return e.cluster ? `Speaker ${e.cluster.split('-').pop()}` : null
 }
+
+// The text of a line as you fixed it, else as the listener heard it.
+export const speechText = (e: { seq: number; text: string }, fixes?: Record<string, string>) => fixes?.[e.seq] ?? e.text

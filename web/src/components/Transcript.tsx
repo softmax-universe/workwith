@@ -800,6 +800,7 @@ function repliesSummary(parts: Part[]): string {
   add(verdicts, 'verdict', 'verdicts'); add(comments + lines, 'comment', 'comments'); add(reactions.length, 'reaction', 'reactions'); add(n('answer'), 'answer', 'answers'); add(done, 'done', 'done'); add(checks, 'tick', 'ticks'); add(dismissed, 'dismissed', 'dismissed')
   const heard = parts.reduce((s, p) => s + (p.kind === 'speech' ? p.n : 0), 0)
   add(heard, 'line of speech', 'lines of speech')
+  add(parts.filter((p) => p.kind === 'speech' && p.text.includes('fixed lines of speech')).length, 'fix of speech', 'fixes of speech')
   return out.join(', ')
 }
 

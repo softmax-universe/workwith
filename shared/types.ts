@@ -93,6 +93,10 @@ export type SessionMeta = {
   // who is in the room (how many people, and their names), which help the listener tell voices apart.
   speakers?: Record<string, string>
   room?: Room
+  // Your fixes of what the listener heard, by the seq of the speech event (the event keeps its text);
+  // speechTold: fixes of lines Claude already heard, which go to Claude with the next message.
+  speechFixes?: Record<string, string>
+  speechTold?: { seq: number; from: string; to: string }[]
   // Who wrote in it, by login, when Codinger knows people apart (Person): their name, and when
   // they last sent something. The sidebar shows the sessions you were in, and who else is in one now.
   writers?: Record<string, Writer>

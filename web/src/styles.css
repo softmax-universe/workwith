@@ -1892,3 +1892,6 @@ button.speech-name:not(.named) { font-style: italic; }
 .speech-name-edit { font: inherit; width: 12em; margin-right: 6px; }
 .listen-room { display: inline-flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .listen-room input { font: inherit; } .listen-room input[type=number] { width: 4em; } .listen-room input:not([type]) { width: 14em; }
+.speech-text { cursor: text; } .speech-text:hover { background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 3px; }
+.speech-text.fixed { text-decoration: underline dotted; text-underline-offset: 3px; }
+.speech-fix-edit { font: inherit; width: calc(100% - 6em); vertical-align: top; }

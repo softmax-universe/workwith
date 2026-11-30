@@ -6,8 +6,8 @@
 // The listener is a script outside Codinger (corpus-pipeline's live/listen.py): it asks
 // GET /api/listen which session listens, and posts segments to POST /api/listen/segments.
 
-import type { Event, ListenStatus, Room } from '../shared/types.ts'
-import { speakerOf, unheard, type SpeechPart } from '../shared/listen.ts'
+import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
+import { speakerOf, speechText, unheard, type SpeechPart } from '../shared/listen.ts'
 
 let status: ListenStatus = { target: null }
 
@@ -28,13 +28,34 @@ export function cleanSegments(raw: unknown): { text: string; t0: number; t1: num
 
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8)
 
-// The part that takes the unheard speech to Claude; null when there is none.
-export function speechPart(events: Event[], names?: Record<string, string>): SpeechPart | null {
-  const segs = unheard(events)
-  if (!segs.length) return null
-  const lines = segs.map((s) => { const who = speakerOf(s, names); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${s.text}` })
-  const text = `[Codinger] Speech in the room, ${clock(segs[0].t0)}–${clock(segs.at(-1)!.t1)}, from live speech recognition. It can mishear words. Names come from voice-prints or from the user; a name with "?" is a guess, and "Speaker 2" is a voice with no name yet:\n${lines.join('\n')}`
-  return { kind: 'speech', text, from: segs[0].seq, upTo: segs.at(-1)!.seq, n: segs.length }
+// The part that takes the unheard speech to Claude, with your fixes of lines it heard before;
+// null when there is neither. The caller clears meta.speechTold when it sends the part.
+export function speechPart(events: Event[], m: Pick<SessionMeta, 'speakers' | 'speechFixes' | 'speechTold'>): SpeechPart | null {
+  const segs = unheard(events), told = m.speechTold ?? []
+  if (!segs.length && !told.length) return null
+  const out: string[] = []
+  if (segs.length) {
+    const lines = segs.map((s) => { const who = speakerOf(s, m.speakers); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}` })
+    out.push(`[Codinger] Speech in the room, ${clock(segs[0].t0)}–${clock(segs.at(-1)!.t1)}, from live speech recognition. It can mishear words. Names come from voice-prints or from the user; a name with "?" is a guess, and "Speaker 2" is a voice with no name yet:\n${lines.join('\n')}`)
+  }
+  if (told.length) out.push(`[Codinger] The user fixed lines of speech you heard before:\n${told.map((t) => `- "${t.from}" is "${t.to}"`).join('\n')}`)
+  return { kind: 'speech', text: out.join('\n\n'), from: segs[0]?.seq ?? 0, upTo: segs.at(-1)?.seq ?? -1, n: segs.length }
+}
+
+// Your fix of a line. A line Claude heard already gets a note for the next message.
+export function fixSpeech(m: SessionMeta, events: Event[], seq: number, text: string) {
+  const e = events.find((x) => x.seq === seq && x.t === 'speech') as Extract<Event, { t: 'speech' }> | undefined
+  if (!e) return false
+  const before = speechText(e, m.speechFixes), to = text.trim()
+  const { [seq]: _old, ...rest } = m.speechFixes ?? {}
+  m.speechFixes = to && to !== e.text ? { ...rest, [seq]: to } : rest
+  const after = speechText(e, m.speechFixes)
+  if (after !== before && !unheard(events).some((x) => x.seq === seq)) {
+    // Two fixes of one line before Claude hears: one note, from what Claude heard to the last fix.
+    const was = m.speechTold?.find((t) => t.seq === seq)
+    m.speechTold = [...(m.speechTold ?? []).filter((t) => t.seq !== seq), { seq, from: was?.from ?? before, to: after }]
+  }
+  return true
 }
 
 // Who is in the room, as the page gives it: a count from 1 to 50, and names.
