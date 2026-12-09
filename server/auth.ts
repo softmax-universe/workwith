@@ -14,6 +14,11 @@ export const CLAUDE = codingerEnv('CLAUDE') ?? 'claude'
 export const AUTH_ERROR = /Failed to authenticate|OAuth (session|token)|not logged in|Please run \/login|Invalid API key|authentication_failed|invalid_grant/i
 // A sign-in that just worked and failed again at once would loop; then wait for the button.
 const LOOP_MS = 60_000
+// On the plan, with no API key in the env (childEnv), the API's "no credit" answer means the
+// login has gone stale: the server no longer ties it to the subscription, and bills a $0
+// API balance. Sign in again, and say so in place of the bare error.
+export const STALE_LOGIN = /Credit balance is too low/i
+export const STALE_LOGIN_TEXT = "Claude Code's login on this desk no longer bills to your plan: the API answered \"Credit balance is too low\". Sign in again from the bar at the top; the message then goes again."
 
 let auth: AuthState = { state: 'ok' }
 let proc: ChildProcess | null = null

@@ -17,7 +17,7 @@ import { flagArgs } from '../shared/flags.ts'
 import { mediaTypeOf, splitImages, withoutImages } from '../shared/images.ts'
 import { splitPastes } from '../shared/pastes.ts'
 import type { Block, Event, Part, Person, PermissionMode, SessionMeta, Status, Usage } from '../shared/types.ts'
-import { AUTH_ERROR, CLAUDE, childEnv } from './auth.ts'
+import { AUTH_ERROR, CLAUDE, STALE_LOGIN, STALE_LOGIN_TEXT, childEnv } from './auth.ts'
 import { LIMIT_ERROR, modelFor, onPlan, sessionEnv } from './billing.ts'
 import { entryBefore } from './history.ts'
 import { Proc } from './proc.ts'
@@ -572,6 +572,10 @@ export class Session {
           else if (b.type === 'thinking' && b.thinking) blocks.push({ type: 'thinking', text: b.thinking })
           else if (b.type === 'tool_use') blocks.push({ type: 'tool_use', id: b.id, name: b.name, input: b.input })
         }
+        if (synthetic && onPlan() && blocks.some((b) => b.type === 'text' && STALE_LOGIN.test(b.text))) {
+          for (const b of blocks) if (b.type === 'text' && STALE_LOGIN.test(b.text)) b.text = STALE_LOGIN_TEXT
+          this.authError()
+        }
         if (synthetic && blocks.some((b) => b.type === 'text' && AUTH_ERROR.test(b.text))) this.authError()
         if (synthetic && onPlan() && blocks.some((b) => b.type === 'text' && LIMIT_ERROR.test(b.text))) this.limited ??= {}
         if (!synthetic && a.usage) {
@@ -627,7 +631,9 @@ export class Session {
           this.notice('Interrupted.')
         } else if (msg.is_error) {
           m.error = String(msg.result ?? msg.subtype ?? 'error').slice(0, 500)
-          if (AUTH_ERROR.test(m.error) && this.authRetry == null) this.authError()
+          const stale = onPlan() && STALE_LOGIN.test(m.error)
+          if (stale) m.error = STALE_LOGIN_TEXT
+          if ((stale || AUTH_ERROR.test(m.error)) && this.authRetry == null) this.authError()
           if (LIMIT_ERROR.test(m.error) && onPlan()) this.limited ??= {}
         }
         if (this.limited) {
