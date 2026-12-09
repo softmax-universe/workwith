@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Held as HeldReplies, Mail, Part, PermissionMode, SessionMeta, SlashCommand } from '../../../shared/types.ts'
 import { MAX_RUN } from '../../../shared/mail.ts'
-import { agentName, api, archiveAsksOf, changed, closeSession, composerOf, draftsOf, hasContent, loadEvents, othersLive, queuedParts, select, sendQueued, senders, setComposer, state, undismissItem, useStore, deselect, globalId, machineOf, localId, quietly, panelOf, setPanel, type PanelTab } from '../store.ts'
+import { agentName, answerMail, api, archiveAsksOf, dropInbox, patchSession, changed, closeSession, composerOf, draftsOf, hasContent, loadEvents, othersLive, queuedParts, select, sendQueued, senders, setComposer, state, undismissItem, useStore, deselect, globalId, machineOf, localId, quietly, panelOf, setPanel, type PanelTab } from '../store.ts'
 import { fatigue, kTokens } from '../util.ts'
 import { Mascot, STATUS_LABEL } from './Mascot.tsx'
 import { SessionFace } from './ProjectIcon.tsx'
@@ -236,11 +236,11 @@ function SessionMenu({ m, open, setOpen, onPublish }: { m: SessionMeta; open: Me
     worker && <button key="autopilot" className={autopilotOn(m) ? 'autopilot-on' : ''} onClick={() => setOpen('autopilot')}>
       {autopilotOn(m) ? `Autopilot · ${budgetLabel(ap!.unit, Math.max(0, ap!.budget - ap!.used))} left` : 'Autopilot'}
     </button>,
-    worker && <button key="star" onClick={act(() => api(`/api/sessions/${m.id}`, 'PATCH', { starred: !m.starred }))}>{m.starred ? 'Remove star' : 'Star'}</button>,
+    worker && <button key="star" onClick={act(() => patchSession(m.id, { starred: !m.starred }, m.starred ? 'remove the star' : 'star the session').catch(() => {}))}>{m.starred ? 'Remove star' : 'Star'}</button>,
     worker && <button key="publish" onClick={act(onPublish)}>{m.share ? 'Published transcript' : 'Publish transcript'}</button>,
-    worker && !m.archived && <button key="drop" title={m.dropped ? 'Back among your sessions' : 'Let it go for now: to the Overhang, with no badges or pushes'} onClick={act(() => api(`/api/sessions/${m.id}`, 'PATCH', { dropped: !m.dropped }))}>{m.dropped ? 'Pick up again' : 'Drop for now'}</button>,
+    worker && !m.archived && <button key="drop" title={m.dropped ? 'Back among your sessions' : 'Let it go for now: to the Overhang, with no badges or pushes'} onClick={act(() => patchSession(m.id, { dropped: !m.dropped }, m.dropped ? 'pick up the session' : 'drop the session').catch(() => {}))}>{m.dropped ? 'Pick up again' : 'Drop for now'}</button>,
     worker && !m.archived && <button key="close" title="Archive session" onClick={act(() => closeSession(m.id))}>Close</button>,
-    worker && m.archived && <button key="reopen" onClick={act(() => api(`/api/sessions/${m.id}`, 'PATCH', { archived: false }))}>Reopen</button>,
+    worker && m.archived && <button key="reopen" onClick={act(() => patchSession(m.id, { archived: false }, 'reopen the session').catch(() => {}))}>Reopen</button>,
     worker && m.archived && <button key="delete" className="danger" title="Remove from workwith (it stays in Resume)" onClick={act(() => { if (confirm(`Delete "${m.title}" from workwith? Claude Code's own transcript is kept, so you can still find it under Resume.`)) return api(`/api/sessions/${m.id}`, 'DELETE').then(deselect) })}>Delete</button>,
   ].filter(Boolean)
   // Press, drag to an item and release to choose it, as in a native menu. A press opens the
@@ -341,7 +341,7 @@ function RunningTasks({ sid }: { sid: string }) {
 
 function Inbox({ m }: { m: SessionMeta }) {
   if (!m.inbox.length) return null
-  const remove = (id: string) => api(`/api/sessions/${m.id}/inbox/${id}/dismiss`)
+  const remove = (id: string) => dropInbox(m.id, id).catch(() => {})
   const edit = (id: string, text: string) => api(`/api/sessions/${m.id}/inbox/${id}/edit`, 'POST', { text })
   return (
     <div className="inbox">
@@ -457,7 +457,7 @@ function Mailbox({ m }: { m: SessionMeta }) {
   }, [open])
   if (!m.mail?.length) return null
   const name = (x: Mail) => sessions.find((s) => s.id === globalId(machineOf(m.id), x.from))?.title ?? x.title
-  const act = (id: string, send: boolean) => { setOpen(null); void api(`/api/sessions/${m.id}/mail/${id}`, 'POST', { send }) }
+  const act = (id: string, send: boolean) => { setOpen(null); void answerMail(m.id, id, send).catch(() => {}) }
   const x = m.mail.find((y) => y.id === open)
   return (
     <span className="mail-pills" ref={ref}>
@@ -750,7 +750,7 @@ export function SessionView({ id, extra }: { id: string; extra?: React.ReactNode
     <div className="session">
       <SessionHeader m={m} extra={<>
         {extra}
-        {m.kind === 'worker' && <button className={`star-toggle icon-tall${m.starred ? ' on' : ''}`} aria-pressed={!!m.starred} data-tip={m.starred ? 'Remove the star' : 'Star this session: it goes to the top of its group'} onClick={() => void api(`/api/sessions/${m.id}`, 'PATCH', { starred: !m.starred })}><StarIcon size={15} /></button>}
+        {m.kind === 'worker' && <button className={`star-toggle icon-tall${m.starred ? ' on' : ''}`} aria-pressed={!!m.starred} data-tip={m.starred ? 'Remove the star' : 'Star this session: it goes to the top of its group'} onClick={() => void patchSession(m.id, { starred: !m.starred }, m.starred ? 'remove the star' : 'star the session').catch(() => {})}><StarIcon size={15} /></button>}
         <button className={`panel-toggle icon-tall${tab ? ' on' : ''}`} data-tip={tab ? 'Hide the panel' : 'Show the panel: issues, artifacts, files'} onClick={togglePanel}><PanelIcon size={15} />{open.length > 0 && <ItemCount items={open} />}</button>
       </>} />
       <div ref={body} className={`session-body${wide ? ' panel-wide' : ''}`}>

@@ -11,6 +11,7 @@ import { applyAppearance, holdingAppearance } from './appearance.ts'
 import type { Artifact, PreviewTarget, ProlificaState } from '../../shared/artifacts.ts'
 import type { LineComment, Verdict } from '../../shared/review.ts'
 import { deskKey, firstPanel } from './deskKey.ts'
+import { overlay, SETTLE_MS, type Pending } from './optimistic.ts'
 
 // reaction: an emoji alone, shown at the left of its passage, not as a card;
 // whole: on a whole paragraph or list item (the reaction button), so not highlighted.
@@ -548,6 +549,57 @@ export const knownMachines = () => known
 // What the sidebar calls a machine: its display name, else its name.
 export const labelOf = (name: string) => known.find((m) => m.name === name)?.label ?? name
 
+// ---- changes that show at once (optimistic.ts) --------------------------------------
+
+// Each machine's sessions as its server last sent them, and the changes that wait for it.
+const sent = new Map<string, SessionMeta[]>()
+const pending: Pending<SessionMeta>[] = []
+function fromServer(machine: string, list: SessionMeta[]) {
+  sent.set(machine, list)
+  return overlay(list, pending, Date.now())
+}
+function showPending(machine: string) {
+  const M = state.machines[machine]
+  if (M) M.sessions = overlay(sent.get(machine) ?? M.sessions, pending, Date.now())
+  changed()
+}
+
+// Change a session on the page now, then on the server. If the server says no, or there is no
+// answer, the change comes off and an error says so. what: the change, for that error ("archive it").
+export async function instantly(id: string, what: string, apply: Pending<SessionMeta>['apply'], done: Pending<SessionMeta>['done'], call: () => Promise<unknown>) {
+  const machine = machineOf(id)
+  if (!sent.has(machine) && state.machines[machine]) sent.set(machine, state.machines[machine].sessions)
+  const p: Pending<SessionMeta> = { id, apply, done }
+  pending.push(p)
+  showPending(machine)
+  try {
+    await call()
+    p.settled = Date.now()
+    setTimeout(() => showPending(machine), SETTLE_MS)
+  } catch (e) {
+    const i = pending.indexOf(p)
+    if (i >= 0) pending.splice(i, 1)
+    showPending(machine)
+    const title = state.sessions.find((s) => s.id === id)?.title
+    const why = e instanceof Error ? e.message : String(e)
+    // A slow or lost connection is the usual reason: say what came back, not only "Failed to fetch".
+    try { showError(`Could not ${what}${title ? `: “${title}”` : ''}. It is as it was. (${why})`) } catch { /* shown */ }
+    throw e
+  }
+}
+
+// A session's own fields (archived, starred, dropped): the row shows them at once.
+export function patchSession(id: string, patch: Partial<Pick<SessionMeta, 'archived' | 'starred' | 'dropped'>>, what: string) {
+  const keys = Object.keys(patch) as (keyof typeof patch)[]
+  return instantly(id, what, (s) => ({ ...s, ...patch }), (s) => keys.every((k) => !!s[k] === !!patch[k]), () => api(`/api/sessions/${id}`, 'PATCH', patch))
+}
+
+// A draft of the lead, or a message from another session: out of the session's list at once.
+export const dropInbox = (sid: string, id: string) =>
+  instantly(sid, 'remove the draft', (s) => ({ ...s, inbox: s.inbox.filter((i) => i.id !== id) }), (s) => !s.inbox.some((i) => i.id === id), () => api(`/api/sessions/${sid}/inbox/${id}/dismiss`))
+export const answerMail = (sid: string, id: string, send: boolean) =>
+  instantly(sid, send ? 'send the message' : 'discard the message', (s) => ({ ...s, mail: s.mail?.filter((x) => x.id !== id) }), (s) => !s.mail?.some((x) => x.id === id), () => api(`/api/sessions/${sid}/mail/${id}`, 'POST', { send }))
+
 function onServer(m: ServerMsg, machine: string) {
   const M = state.machines[machine]
   if (!M) return
@@ -556,7 +608,7 @@ function onServer(m: ServerMsg, machine: string) {
   const looks = looksFrom() === machine
   switch (m.type) {
     case 'hello':
-      Object.assign(M, { sessions: own(m.sessions), settings: m.settings, usage: m.usage, loaded: true, platform: m.platform, home: m.home, defaultDir: m.defaultDir, auth: m.auth ?? { state: 'ok' }, stale: !!m.stale, staleAt: m.staleAt, update: m.update, remote: m.remote, device: m.device, listen: m.listen })
+      Object.assign(M, { sessions: fromServer(machine, own(m.sessions)), settings: m.settings, usage: m.usage, loaded: true, platform: m.platform, home: m.home, defaultDir: m.defaultDir, auth: m.auth ?? { state: 'ok' }, stale: !!m.stale, staleAt: m.staleAt, update: m.update, remote: m.remote, device: m.device, listen: m.listen })
       if (looks) applyAppearance(m.settings.appearance)
       if (state.restarting === machine) state.restarting = null
       // An agent's desk (server/agent.ts) and who this browser is: the page's own machine says.
@@ -570,7 +622,7 @@ function onServer(m: ServerMsg, machine: string) {
       if (state.selected && !state.sessions.some((s) => s.id === state.selected && s.kind === 'worker')) state.selected = fallback()
       if (!state.selected) state.sideOpen = true  // nothing to show: on a phone, the sessions
       break
-    case 'sessions': M.sessions = own(m.sessions); if (!machine) keepSeen(); break
+    case 'sessions': M.sessions = fromServer(machine, own(m.sessions)); if (!machine) keepSeen(); break
     case 'settings':
       if (looks && holdingAppearance()) { M.settings = { ...m.settings, appearance: M.settings.appearance }; break }
       M.settings = m.settings
@@ -706,9 +758,12 @@ export function showArchive(on: boolean) {
 }
 
 // Closing archives the session (its process ends; Reopen brings it back). If it was open, no session shows.
+// The row goes at once (instantly); if the server says no, it comes back, open if it was open.
 export async function closeSession(id: string) {
-  await api(`/api/sessions/${id}`, 'PATCH', { archived: true })
-  if (state.selected === id) deselect()
+  const open = state.selected === id
+  if (open) deselect()
+  try { await patchSession(id, { archived: true }, 'archive the session') }
+  catch { if (open && !state.selected) select(id, false) }
 }
 
 // ---- drafts -------------------------------------------------------------------------

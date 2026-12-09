@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { StatusLine } from './StatusPanel.tsx'
 import type { Person, SessionGroup, SessionMeta, Usage } from '../../../shared/types.ts'
-import { api, archiveAsksOf, changed, closeSession, showArchive, currentMachine, globalId, LOCAL, localId, machineList, machineOf, offline, select, setComposer, state, useStore, type Machine, labelOf, ROOT } from '../store.ts'
+import { api, archiveAsksOf, changed, closeSession, patchSession, showArchive, currentMachine, globalId, LOCAL, localId, machineList, machineOf, offline, select, setComposer, state, useStore, type Machine, labelOf, ROOT } from '../store.ts'
 import { HistoryDialog } from './HistoryDialog.tsx'
 import { fatigue, timeAgo } from '../util.ts'
 import { STATUS_LABEL } from './Mascot.tsx'
@@ -701,7 +701,7 @@ function Row({ s, depth = 0, active, label, folder = true, onPointerDown, onMenu
       {asks > 0 && <span className="count held" data-tip="Asks to write to an archived session" data-tip-at="right">{asks}</span>}
       {s.inbox.length > 0 && <span className="count" title="Drafts from the lead">{s.inbox.length}</span>}
       {s.kind === 'worker' && !s.archived && s.dropped && (
-        <span className="row-close row-pickup" role="button" title="Pick up again" onClick={(e) => { e.stopPropagation(); void api(`/api/sessions/${s.id}`, 'PATCH', { dropped: false }) }}>↩</span>
+        <span className="row-close row-pickup" role="button" title="Pick up again" onClick={(e) => { e.stopPropagation(); void patchSession(s.id, { dropped: false }, 'pick up the session').catch(() => {}) }}>↩</span>
       )}
       {s.kind === 'worker' && !s.archived && (
         <span className="row-close" role="button" title="Archive session" onClick={(e) => { e.stopPropagation(); void closeSession(s.id) }}><XIcon size={12} /></span>
@@ -721,8 +721,8 @@ function rowItems(s: SessionMeta): MenuItem[] {
     : { label: 'Mark as unread', run: () => api(`/api/sessions/${s.id}/unread`) }
   if (s.kind !== 'worker') return [read]
   const groups = groupsOf(machine).filter((g) => g.id !== s.group)
-  const star: MenuItem = { label: s.starred ? 'Remove star' : 'Star', run: () => api(`/api/sessions/${s.id}`, 'PATCH', { starred: !s.starred }) }
-  const drop: MenuItem[] = s.archived ? [] : [{ label: s.dropped ? 'Pick up again' : 'Drop for now', run: () => api(`/api/sessions/${s.id}`, 'PATCH', { dropped: !s.dropped }) }]
+  const star: MenuItem = { label: s.starred ? 'Remove star' : 'Star', run: () => patchSession(s.id, { starred: !s.starred }, s.starred ? 'remove the star' : 'star the session') }
+  const drop: MenuItem[] = s.archived ? [] : [{ label: s.dropped ? 'Pick up again' : 'Drop for now', run: () => patchSession(s.id, { dropped: !s.dropped }, s.dropped ? 'pick up the session' : 'drop the session') }]
   return [read, star, ...drop, ...(machine === LOCAL ? ['line' as const, ...iconItems(s)] : []), 'line', { head: 'Move to' },
     ...groups.map((g) => ({ label: g.name, run: () => moveToGroup(s, g.id) })),
     { label: 'New group', run: () => moveToGroup(s, newGroup(machine)) },
@@ -757,7 +757,7 @@ function CtxMenu({ at, onClose }: { at: MenuAt; onClose(): void }) {
     <div className="menu ctx-menu" ref={box} style={pos} onContextMenu={(e) => e.preventDefault()}>
       {at.items.map((x, i) => x === 'line' ? <hr key={i} />
         : 'head' in x ? <div key={i} className="ctx-head">{x.head}</div>
-        : <button key={i} onClick={() => { onClose(); void x.run() }}>{x.label}</button>)}
+        : <button key={i} onClick={() => { onClose(); void Promise.resolve(x.run()).catch(() => {}) }}>{x.label}</button>)}
     </div>
   )
 }

@@ -171,14 +171,20 @@ export function PublishControl({ a, v }: { a: Artifact; v?: number }) {
 // bar. It stays until the user closes it, so the result is not missed.
 export function PublishToasts() {
   const st = useStore()
-  return <>{st.artifacts.filter((a) => a.publishing).map((a) => {
+  // A closed notice goes at once, not when the server answers; it comes back if the server says no.
+  const [closed, setClosed] = useState<string[]>([])
+  const close = (name: string, key: string) => {
+    setClosed((c) => [...c, key])
+    api(`/api/artifacts/${encodeURIComponent(name)}/publishing`, 'DELETE').catch(() => setClosed((c) => c.filter((k) => k !== key)))
+  }
+  return <>{st.artifacts.filter((a) => a.publishing && !closed.includes(`${a.name}:${a.publishing.at}`)).map((a) => {
     const p = a.publishing!
     const ended = !!(p.done || p.error)
     return (
       <div key={`${a.name}:${p.at}`} className={`publish-toast${p.error ? ' err' : ''}`} role="status">
         <div className="publish-toast-head">
           <b>{p.error ? `Could not publish ${a.title}` : p.done ? `Published ${a.title}` : `Publishing ${a.title}`}</b>
-          {ended && <button className="icon-btn" aria-label="Close" onClick={() => void api(`/api/artifacts/${encodeURIComponent(a.name)}/publishing`, 'DELETE')}><XIcon size={12} /></button>}
+          {ended && <button className="icon-btn" aria-label="Close" onClick={() => close(a.name, `${a.name}:${p.at}`)}><XIcon size={12} /></button>}
         </div>
         {p.error ? <div className="small">{p.error}</div>
           : p.done ? <div className="small">It is v{p.done.version} on Prolifica. <a href={p.done.url} target="_blank" rel="noreferrer">Open it <OpenIcon size={10} /></a>
