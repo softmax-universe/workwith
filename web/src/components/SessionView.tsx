@@ -136,6 +136,9 @@ export function SessionHeader({ m, extra }: { m: SessionMeta; extra?: React.Reac
         <div className="head-sub">
           {/* The critter shows the status; only compacting, which it does not show, has a tag. */}
           {m.compacting && <span className={`status-pill st-${m.status}`}>compacting</span>}
+          {/* An archived session is not in the sidebar's list: say so here, one click from the way back. */}
+          {m.archived && <span className="status-pill head-archived" title="This session is in the archive, so the list of active sessions does not show it. A message to it, or Reopen, brings it back.">archived</span>}
+          {m.archived && <button className="link head-reopen" title="Take it out of the archive, back to the list of active sessions" onClick={() => void api(`/api/sessions/${m.id}`, 'PATCH', { archived: false })}>Reopen</button>}
           <span className="muted mono path" title={m.cwd}>{'\u200E' + shortPath(m.cwd) + '\u200E'}</span>
           {model && <span className="muted head-model" title={m.model?.includes('-') ? undefined : 'Model used for this choice last time'}>{model}</span>}
           <IdChip m={m} />
