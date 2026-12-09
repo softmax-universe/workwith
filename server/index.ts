@@ -275,10 +275,10 @@ const hooks: Hooks = {
     }
   },
   delta: (s, text, reset) => broadcast({ type: 'delta', sessionId: s.meta.id, text, reset }),
-  authFailed: (s) => {
+  authFailed: (s, why) => {
     // With a provider to fall back on, the message goes again there while someone signs in.
     if (FALLBACK && onPlan()) { noLogin(); setTimeout(() => s.retryAfterSignIn((p) => hiddenFor(s, p)), 1000) }
-    authNeeded()
+    authNeeded(why)
   },
   limitHit: (s, resetsAt) => { limitHit(resetsAt); setTimeout(() => s.retryAfterSignIn((p) => hiddenFor(s, p)), 500) },
   truncate: (s, seq) => { broadcast({ type: 'truncate', sessionId: s.meta.id, seq }); metaChanged() },
@@ -2177,7 +2177,9 @@ onBilling(() => {
 
 initAuth({
   change: (auth) => broadcast({ type: 'auth', auth }),
-  signedIn: () => { for (const s of sessions.values()) s.retryAfterSignIn((p) => hiddenFor(s, p)) },
+  // Archived and dropped sessions keep a failed turn as it is: you went on without them.
+  signedIn: () => [...sessions.values()].filter((s) => !s.meta.archived && !s.meta.dropped && s.retryAfterSignIn((p) => hiddenFor(s, p))).length,
+  failed: () => [...sessions.values()].some((s) => !s.meta.archived && !s.meta.dropped && s.failedForLogin()),
 })
 
 // Behind a reverse proxy (Caddy on the agent hosts, tailscale serve on a Mac) the proxy keeps idle

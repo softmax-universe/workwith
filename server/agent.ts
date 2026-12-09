@@ -27,8 +27,10 @@
 //                           fallback: sessions run on the Claude Code login's plan, and on the
 //                           Bedrock/Vertex the environment sets up only while there is no login
 //                           or the plan's limit is reached (server/billing.ts)
-//   CODINGER_ALERT_CMD      (server/billing.ts) a shell command run when sessions go to per-token
-//                           billing, with the reason in CODINGER_ALERT_TEXT
+//   CODINGER_NTFY           (server/alert.ts) an ntfy topic or URL that hears when sessions can't run
+//                           (the login is gone or stale), run again, or go to per-token billing
+//   CODINGER_ALERT_CMD      (server/alert.ts) a shell command run for the same, with the text in
+//                           CODINGER_ALERT_TEXT
 //   CODINGER_NO_SHELL       (server/index.ts) 1: no shell commands, for a page open to strangers
 //   CODINGER_HISTORY        (server/index.ts) own: recent folders and conversations to resume come
 //                           only from this desk's sessions, not all of the user's Claude Code history

@@ -2,7 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { gapNote, gapText, lastSaid } from '../shared/gap.ts'
+import { gapNote, gapText, lastSaid, resendNote } from '../shared/gap.ts'
 import type { Event } from '../shared/types.ts'
 
 const H = 3_600_000
@@ -30,4 +30,11 @@ test('lastSaid skips notices and tool results', () => {
   assert.equal(lastSaid(ev), 200)
   assert.equal(lastSaid(ev, 1), 100)
   assert.equal(lastSaid([]), null)
+})
+
+test('resendNote says when a resent message was written, from 10 minutes on', () => {
+  const at = new Date(2026, 10, 7, 14, 5).getTime()
+  assert.equal(resendNote(at, at + 9 * 60_000), null)
+  assert.match(resendNote(at, at + 26 * H)!, /^— This message was written 1 day ago \(Sat 7 Nov 2026, 14:05\)\./)
+  assert.match(resendNote(at, at + 25 * 60_000)!, /written 25 minutes ago/)
 })

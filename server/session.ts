@@ -25,14 +25,14 @@ import { codingerEnv } from './oldenv.ts'
 import { keepMediaIn } from './media.ts'
 import { addSpend, costOf } from '../shared/prices.ts'
 import { appendEvent, imageFile, knownWindow, learnModel, learnWindow, promptFile, readEvents, writeEvents } from './store.ts'
-import { gapNote, lastSaid } from '../shared/gap.ts'
+import { gapNote, lastSaid, resendNote } from '../shared/gap.ts'
 
 export type Hooks = {
   meta(s: Session): void
   event(s: Session, e: Event): void
   delta(s: Session, text: string, reset: boolean): void
   truncate(s: Session, seq: number): void
-  authFailed(s: Session): void
+  authFailed(s: Session, why: 'missing' | 'stale'): void
   // The plan's usage limit stopped a turn (server/billing.ts); resetsAt in seconds.
   limitHit(s: Session, resetsAt?: number): void
   usage(u: Usage): void
@@ -350,8 +350,9 @@ export class Session {
 
   // `hidden` is appended to what Claude sees but left out of the transcript
   // (the lead's board snapshot). `tasks`: the tasks whose end it tells of.
-  send(parts: Part[], opts: { from?: string; hidden?: string; by?: Person; tasks?: string[] } = {}) {
-    const { from, hidden, by, tasks } = opts
+  // `before`: the same, at the top (when a message that failed goes again).
+  send(parts: Part[], opts: { from?: string; hidden?: string; before?: string; by?: Person; tasks?: string[] } = {}) {
+    const { from, hidden, before, by, tasks } = opts
     const only = slashCommand(parts)
     if (only) return this.command(only, from)
     const content: any[] = []
@@ -370,6 +371,7 @@ export class Session {
     const quiet = lastSaid(this.getEvents())
     const gap = quiet == null ? null : gapNote(Date.now() - quiet)
     if (gap) addText(gap)
+    if (before) addText(before)
     for (const p of parts) {
       // A long paste goes to Claude as the text it was; images pasted into the text go where they sit in it.
       for (const c of splitPastes(partText(p))) {
@@ -463,23 +465,35 @@ export class Session {
   }
 
   // The login was missing or expired.
-  private authError() {
+  private authError(why: 'missing' | 'stale' = 'missing') {
     const last = this.getEvents().findLast((e) => e.t === 'user')
     if (last) this.authRetry = last.seq
-    this.hooks.authFailed(this)
+    this.hooks.authFailed(this, why)
   }
 
-  // Signed in again: the message that failed goes again, in its own place.
-  retryAfterSignIn(extra: (parts: Part[]) => { hidden?: string; tasks?: string[] }) {
-    const seq = this.authRetry
-    this.authRetry = null
-    if (seq == null) return
+  // Signed in again: the message that failed goes again, in its own place, with when it was
+  // written. A turn that failed before the desk last started has only its error to say so;
+  // that one goes again for up to 14 days.
+  // True if a message went again.
+  retryAfterSignIn(extra: (parts: Part[]) => { hidden?: string; tasks?: string[] }): boolean {
     const ev = this.getEvents()
+    const lastUser = ev.findLast((x) => x.t === 'user')
+    const seq = this.authRetry ?? (this.failedForLogin() && lastUser && Date.now() - lastUser.ts < 14 * 86_400_000 ? lastUser.seq : null)
+    this.authRetry = null
+    if (seq == null) return false
     const e = ev.find((x) => x.seq === seq)
-    if (e?.t !== 'user' || ev.some((x) => x.t === 'user' && x.seq > seq)) return
+    if (e?.t !== 'user' || ev.some((x) => x.t === 'user' && x.seq > seq)) return false
     try { this.rewind(seq) } catch { this.detach() }
     const opts = extra(e.parts)
-    this.send(e.parts, { ...opts, ...(e.from ? { from: e.from } : {}), ...(e.tasks || opts.tasks ? { tasks: [...e.tasks ?? [], ...opts.tasks ?? []] } : {}) })
+    const before = resendNote(e.ts) ?? undefined
+    this.send(e.parts, { ...opts, ...(before ? { before } : {}), ...(e.from ? { from: e.from } : {}), ...(e.tasks || opts.tasks ? { tasks: [...e.tasks ?? [], ...opts.tasks ?? []] } : {}) })
+    return true
+  }
+
+  // The last turn ended on a missing or stale login, and nothing runs now.
+  failedForLogin(): boolean {
+    const err = this.meta.error
+    return !!err && !this.outstanding && (AUTH_ERROR.test(err) || STALE_LOGIN.test(err) || err === STALE_LOGIN_TEXT)
   }
 
   interrupt() {
@@ -574,7 +588,7 @@ export class Session {
         }
         if (synthetic && onPlan() && blocks.some((b) => b.type === 'text' && STALE_LOGIN.test(b.text))) {
           for (const b of blocks) if (b.type === 'text' && STALE_LOGIN.test(b.text)) b.text = STALE_LOGIN_TEXT
-          this.authError()
+          this.authError('stale')
         }
         if (synthetic && blocks.some((b) => b.type === 'text' && AUTH_ERROR.test(b.text))) this.authError()
         if (synthetic && onPlan() && blocks.some((b) => b.type === 'text' && LIMIT_ERROR.test(b.text))) this.limited ??= {}
@@ -633,7 +647,7 @@ export class Session {
           m.error = String(msg.result ?? msg.subtype ?? 'error').slice(0, 500)
           const stale = onPlan() && STALE_LOGIN.test(m.error)
           if (stale) m.error = STALE_LOGIN_TEXT
-          if ((stale || AUTH_ERROR.test(m.error)) && this.authRetry == null) this.authError()
+          if ((stale || AUTH_ERROR.test(m.error)) && this.authRetry == null) this.authError(stale ? 'stale' : 'missing')
           if (LIMIT_ERROR.test(m.error) && onPlan()) this.limited ??= {}
         }
         if (this.limited) {

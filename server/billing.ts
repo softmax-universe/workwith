@@ -4,17 +4,16 @@
 // and keeps the cloud provider the environment names (CLAUDE_CODE_USE_BEDROCK or
 // _VERTEX, with its model ids) for when the plan can't: while no one has signed
 // in yet, and after a limit is hit, until it resets. Each switch to the provider
-// runs CODINGER_ALERT_CMD (with the reason in CODINGER_ALERT_TEXT), so whoever
-// pays hears of it.
+// sends an alert (server/alert.ts), so whoever pays hears of it.
 //
 // Without the setting the environment decides, as before: a cloud provider bills
 // per token, else the login's plan.
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { DATA } from './store.ts'
 import { codingerEnv } from './oldenv.ts'
+import { alert } from './alert.ts'
 
 const env = process.env
 const FILE = path.join(DATA, 'billing.json')
@@ -89,11 +88,3 @@ export function signedIn() {
   if (FALLBACK && state.on === 'api' && state.why === 'login') set({ on: 'plan' })
 }
 
-function alert(text: string) {
-  console.log(`[billing] ${text}`)
-  const cmd = codingerEnv('ALERT_CMD')
-  if (!cmd) return
-  const p = spawn('/bin/sh', ['-c', cmd], { env: { ...env, CODINGER_ALERT_TEXT: text }, stdio: 'ignore', detached: true })
-  p.on('error', (e) => console.error('[billing] alert failed:', e.message))
-  p.unref()
-}
