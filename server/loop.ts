@@ -98,15 +98,34 @@ const git = (dir: string, ...args: string[]) => run('git', ['-C', dir, ...args])
 
 // ---- filing ------------------------------------------------------------------
 
+// The bytes of a screenshot the page took (a data: URL of a PNG or a JPEG), as base64; null
+// when it is not one, or is over 10 MB.
+export function shotOf(dataUrl: unknown): { ext: string; base64: string } | null {
+  const m = typeof dataUrl === 'string' ? /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+=*)$/.exec(dataUrl) : null
+  if (!m || m[2].length > 14_000_000) return null
+  return { ext: m[1] === 'jpeg' ? 'jpg' : 'png', base64: m[2] }
+}
+
 // File an issue; its address. by: who filed it, as the proxy names them (null: nobody named).
-export async function fileIssue(o: { title: string; body: string; by: Person | null; agent?: { session: string } }): Promise<string> {
+// shot: a screenshot of the page (a data: URL); it goes up to the issues repo (private, unlike
+// the code) and into the body as an image. An upload that fails does not stop the issue.
+export async function fileIssue(o: { title: string; body: string; by: Person | null; agent?: { session: string }; shot?: unknown }): Promise<string> {
   const c = cfg()
   if (!c?.repo) throw new Error('No issues repo is set (settings.json: issues.repo)')
   const title = o.title.replace(/\s+/g, ' ').trim().slice(0, 200)
   if (!title) throw new Error('Give a title')
   const who = o.agent ? `an agent in session ${o.agent.session}` : o.by ? o.by.name : 'someone'
   const meta = { by: o.agent ? null : o.by?.login ?? null, via: o.agent ? 'agent' : 'button', desk: ctx.desk, ...(o.agent ? { session: o.agent.session } : {}) }
-  const body = `${o.body.trim()}\n\n---\n_Filed by ${who} on ${ctx.desk}._\n<!-- workwith-loop ${JSON.stringify(meta)} -->\n`
+  let image = ''
+  const shot = shotOf(o.shot)
+  if (shot) {
+    const at = `screens/reports/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${shot.ext}`
+    try {
+      const r = JSON.parse(await gh(['api', '-X', 'PUT', `repos/${c.repo}/contents/${at}`, '--input', '-'], JSON.stringify({ message: 'Screenshot for a report', content: shot.base64 })))
+      image = `\n\n![The page when this was filed](${r.content.html_url}?raw=true)`
+    } catch (e) { console.warn('[loop] upload of a report screenshot:', (e as Error).message) }
+  }
+  const body = `${o.body.trim()}${image}\n\n---\n_Filed by ${who} on ${ctx.desk}._\n<!-- workwith-loop ${JSON.stringify(meta)} -->\n`
   const out = await gh(['issue', 'create', '-R', c.repo, '--title', title, '--body-file', '-'], body)
   setTimeout(() => void tick(), 2000)
   return out.trim().split('\n').pop()!

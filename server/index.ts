@@ -1382,7 +1382,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (a === 'issues' && method === 'POST' && !id) {
     const body = await json(req)
-    try { return send(res, 200, { url: await fileIssue({ title: String(body.title ?? ''), body: String(body.body ?? ''), by: personOf(req) }) }) } catch (e) { throw new HttpError(400, (e as Error).message) }
+    try { return send(res, 200, { url: await fileIssue({ title: String(body.title ?? ''), body: String(body.body ?? ''), by: personOf(req), shot: body.shot }) }) } catch (e) { throw new HttpError(400, (e as Error).message) }
   }
   if (a === 'settings' && method === 'PUT') {
     const body = await json(req)

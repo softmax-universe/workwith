@@ -1875,6 +1875,14 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .report-modal { display: flex; flex-direction: column; gap: 10px; width: min(560px, 92vw); }
 .report-modal input, .report-modal textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .report-modal textarea { resize: vertical; min-height: 120px; }
+.report-shot { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.report-shot label { display: block; flex: 1; }
+.report-shot label input { width: auto; margin-right: 4px; }
+.report-shot label .muted { display: block; font-size: calc(12px * var(--fs, 1)); }
+.report-thumb { flex: none; padding: 0; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; cursor: zoom-in; background: none; line-height: 0; }
+.report-thumb img { display: block; width: 128px; max-height: 96px; object-fit: cover; object-position: top left; }
+.report-big { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, .7); cursor: zoom-out; }
+.report-big img { max-width: 100%; max-height: 100%; border-radius: 6px; }
 
 /* Listen (ListenBar.tsx): the bar above the composer, and the room's speech in the timeline. */
 .listen-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 24px 6px 72px; font-size: calc(12px * var(--fs, 1)); border-top: 1px solid var(--line); }
