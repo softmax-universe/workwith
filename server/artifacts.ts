@@ -190,6 +190,7 @@ When the user wants to see something (a chart, a table to explore, a dashboard, 
 The page reads its data by slot name: \`const rows = await prolifica.data('rows')\` (csv: an array of objects, numbers parsed; json: the parsed value; text and markdown: a string; image: a URL). \`prolifica.dataUrl('rows')\` gives the raw URL. The user can publish an artifact to Prolifica (prolifica.app), where other people run the same page over their own data. So keep what is particular to this data (names, units, dates) in the data, not in the page.
 - Make the page work at any width and in light and dark (prefers-color-scheme). Size charts from their container, and draw them again on resize.
 - Put \`data-pid="a-stable-name"\` on each chart, card and control.
+- A button on the page can ask the desk to start a session: \`const r = await codinger.startSession({cwd, title, prompt})\`. The desk shows the user the New session dialog with these filled in; nothing starts until the user presses Start there. It gives \`{started: true, id}\`, or \`{started: false}\` when the user closed the dialog, and rejects when no desk holds the page (on Prolifica, or in a tab of its own): check \`window.codinger\` and keep another way, such as a copy of the prompt. Call it from a click, and keep the folder in the data.
 - After you make or change an artifact, call show_artifact with its name. It shows the page to the user and returns the script errors of the load. Fix them until it loads clean.
 - To show an artifact in a message too, write \`![caption](artifact:<name>@<n>)\` on a line of its own, with the version n that show_artifact returned. Do not put its index.html in a message as a markdown image: that copy has no data and no \`prolifica\`.
 - To change an artifact, edit it in place, even one another session made: Codinger records which session changed what.
@@ -294,6 +295,17 @@ function notesScript(app: string): string {
   return `<script>if(parent!==window)(()=>{const CODINGER_APP=${esc(app)};\n${notesJs.js.replace(/<\/script/gi, '<\\/script')}\nstartNotes()})()</script>`
 }
 
+// codinger.startSession({cwd, title, prompt}): the page asks the window that holds it to start a
+// session. That window shows the folder, the title and the message, and a person starts it or
+// doesn't (web/src/components/ArtifactStart.tsx): the page itself can't reach the desk's API.
+// Resolves with {started: true, id}, or {started: false} when the person closed the dialog;
+// rejects when no desk holds the page, or the desk refuses (a dialog is open already, no folder).
+const startScript = (app: string) => `<script>(()=>{const app=${esc(app)};let n=0;const waiting=new Map();`
+  + `addEventListener('message',(e)=>{const d=e.data;if(e.source!==parent||!d||d.codinger!=='start-session')return;const w=waiting.get(d.n);if(!w)return;waiting.delete(d.n);`
+  + `d.error?w[1](new Error(d.error)):w[0](d.id?{started:true,id:d.id}:{started:false})});`
+  + `window.codinger=Object.assign(window.codinger||{},{startSession:(o)=>new Promise((yes,no)=>{if(parent===window)return no(new Error('No desk holds this page: open it in the preview pane of workwith.'));`
+  + `o=o||{};const k=++n;waiting.set(k,[yes,no]);parent.postMessage({codinger:'start-session',n:k,cwd:String(o.cwd||''),title:String(o.title||''),prompt:String(o.prompt||'')},app)})})})()</script>`
+
 // base: the path the pages are under, through web.codinger.app ("/m/<machine>"), else "".
 function page(src: Source, app: string, base: string): string {
   const m = src.manifest()
@@ -312,7 +324,8 @@ function page(src: Source, app: string, base: string): string {
   // A circle drawn with a finger in the frame opens Codinger's command palette (shared/circle.ts).
   const circle = app ? `<script>(${onCircle.toString()})(()=>parent.postMessage({codinger:'palette'},${esc(app)}))</script>` : ''
   const notes = app ? notesScript(app) : ''
-  return inject(src.read('index.html')?.toString('utf8') ?? '', `${src.v == null ? reporter(src.name, base) : ''}${circle}${notes}<script>window.__PROLIFICA__=${esc(config)}</script><script src="${base}/bridge.js"></script>`)
+  const start = app ? startScript(app) : ''
+  return inject(src.read('index.html')?.toString('utf8') ?? '', `${src.v == null ? reporter(src.name, base) : ''}${circle}${notes}${start}<script>window.__PROLIFICA__=${esc(config)}</script><script src="${base}/bridge.js"></script>`)
 }
 
 export function startHost(port: number, uiOrigins: () => string[]): Promise<number> {

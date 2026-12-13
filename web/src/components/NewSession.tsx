@@ -22,7 +22,8 @@ function writeDraft(d: Draft | null) {
 
 // machine: where it runs; the current session's by default.
 // title and prompt: filled in already (a link from another app, url.ts).
-export function NewSession({ cwd: initial, machine: start = currentMachine(), group, title: initialTitle = '', prompt: initialPrompt = '', onClose }: { cwd: string; machine?: string; group?: string; title?: string; prompt?: string; onClose(): void }) {
+// from: the artifact whose page asked for it (ArtifactStart.tsx); onCreated tells it the session's id.
+export function NewSession({ cwd: initial, machine: start = currentMachine(), group, title: initialTitle = '', prompt: initialPrompt = '', from, onCreated, onClose }: { cwd: string; machine?: string; group?: string; title?: string; prompt?: string; from?: string; onCreated?(id: string): void; onClose(): void }) {
   // With something typed, Esc asks first (what you typed is kept either way).
   useEscape(() => { if (!typed || confirm('Close this new session? What you typed is kept for next time.')) onClose() })
   const [machine, setMachine] = useState(start)
@@ -31,7 +32,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   const [startCwd] = useState(() => initial || startDir(start))
   const [cwd, setCwd] = useState(startCwd)
   // A link's own title and message (url.ts) come first, and don't touch the kept draft.
-  const linked = !!(initialTitle || initialPrompt)
+  const linked = !!(initialTitle || initialPrompt || from)
   const [restored] = useState(() => linked ? null : readDraft())
   const [title, setTitle] = useState(restored?.title ?? initialTitle)
   const [model, setModel] = useState('')
@@ -88,6 +89,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
       sent.current = true
       if (!linked) writeDraft(null)
       select(id)
+      onCreated?.(meta.id)
       onClose()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -99,6 +101,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
     <div className="modal-back top" onMouseDown={(e) => { if (e.target === e.currentTarget && !typed) onClose() }}>
       <form className="modal wide" onSubmit={(e) => { e.preventDefault(); void create() }}>
         <h2>New session</h2>
+        {from && <div className="notice" data-pid="artifact-start-notice">The page of the artifact “{from}” asks to start this session. It starts only if you press “Start session”. Read the directory and the first message first: the session works in that directory with your permissions.</div>}
         {machineList().length > 1 && (
           <label>Machine
             <select value={machine} onChange={(e) => { setMachine(e.target.value); setCwd(startDir(e.target.value)); setParentId(''); setMcp(null); setImages([]) }}>
@@ -145,7 +148,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
         {err && <div className="notice error">{err}</div>}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary" disabled={busy || !cwd.trim()}>{busy ? 'Starting…' : missing ? 'Create directory and start' : 'Create'}</button>
+          <button type="submit" className="primary" disabled={busy || !cwd.trim()}>{busy ? 'Starting…' : missing ? 'Create directory and start' : from ? 'Start session' : 'Create'}</button>
         </div>
       </form>
     </div>
