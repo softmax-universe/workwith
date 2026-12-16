@@ -154,6 +154,22 @@ body.resizing-v .splitter-v::after { background: var(--accent); }
 .row-close:hover { color: var(--text); background: rgba(127, 127, 127, .18); }
 /* The Overhang: sessions dropped for now. Calm: no red edge, no bold, a little faded until you point at one. */
 .overhang { margin-top: 10px; }
+/* Done, ready to archive: a green edge and tint, a quiet title, and a green check that archives. Under "Done" in a group. */
+.row.done { box-shadow: inset 3px 0 0 var(--ok); background: color-mix(in srgb, var(--ok) 7%, transparent); }
+.row.done:hover { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.row.done.active { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.row.done.alert { box-shadow: inset 3px 0 0 var(--bad); }
+.row.done .row-title { color: var(--muted); }
+.row.done.unread .row-title { color: var(--text); }
+.row-done { color: var(--ok); font-weight: 600; }
+.row .row-archive { visibility: visible; color: #fff; background: var(--ok); border-radius: 50%; padding: 4px; }
+.row .row-archive:hover { color: #fff; background: var(--ok); filter: brightness(1.15); }
+.done-list { margin-top: 2px; }
+.done-head { display: flex; align-items: center; gap: 5px; padding: 3px 12px 2px; font-size: calc(11px * var(--fs, 1)); font-weight: 600; color: var(--ok); cursor: pointer; user-select: none; }
+.done-head .done-count { font-weight: 400; color: var(--muted); }
+.done-head > button { margin-left: auto; font-size: inherit; font-weight: 400; }
+.done-chevron { flex: none; transform: rotate(90deg); transition: transform .15s; color: var(--muted); }
+.done-list.shut .done-chevron { transform: none; }
 .overhang .row { opacity: .75; }
 .overhang .row:hover, .overhang .row.active { opacity: 1; }
 .overhang .row.alert { box-shadow: none; }

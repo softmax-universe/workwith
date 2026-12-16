@@ -4,11 +4,11 @@ import type { Person, SessionGroup, SessionMeta, Usage } from '../../../shared/t
 import { api, archiveAsksOf, changed, closeSession, showArchive, currentMachine, globalId, LOCAL, localId, machineList, machineOf, offline, select, setComposer, state, useStore, type Machine, labelOf, ROOT } from '../store.ts'
 import { HistoryDialog } from './HistoryDialog.tsx'
 import { fatigue, timeAgo } from '../util.ts'
-import { STATUS_LABEL } from './Mascot.tsx'
+import { isDone, STATUS_LABEL } from './Mascot.tsx'
 import { iconItems, SessionFace } from './ProjectIcon.tsx'
 import { Who } from './Who.tsx'
 import { NewSession } from './NewSession.tsx'
-import { ArchiveIcon, ChevronIcon, FlagIcon, DesktopIcon, GearIcon, GlobeIcon, LaptopIcon, SearchIcon, TerminalIcon, XIcon } from './Icons.tsx'
+import { ArchiveIcon, CheckIcon, ChevronIcon, FlagIcon, DesktopIcon, GearIcon, GlobeIcon, LaptopIcon, SearchIcon, TerminalIcon, XIcon } from './Icons.tsx'
 import { TasksDialog } from './TasksDialog.tsx'
 import { ReportDialog } from './ReportDialog.tsx'
 import { ArtifactIcon } from './Artifacts.tsx'
@@ -23,8 +23,8 @@ import { NEEDS_YOU } from '../favicon.tsx'
 const alertOf = (s: SessionMeta) => s.status === 'error' || !!s.pendingCritical
 
 // Sessions in alert come first, then the others that need you, then the ones at work, then the
-// finished ones. A session nested under another lifts it to its own tier.
-const own = (s: SessionMeta) => alertOf(s) ? -1 : s.status === 'working' ? 1 : s.status === 'idle' || s.status === 'new' ? 2 : 0
+// finished ones, and last the ones that are done (isDone). A session nested under another lifts it to its own tier.
+const own = (s: SessionMeta) => alertOf(s) ? -1 : isDone(s) ? 3 : s.status === 'working' ? 1 : s.status === 'idle' || s.status === 'new' ? 2 : 0
 function tiers(list: SessionMeta[], same = (a: SessionMeta, b: SessionMeta) => a.cwd === b.cwd) {
   const t = new Map(list.map((s) => [s.id, own(s)]))
   const byId = new Map(list.map((s) => [s.id, s]))
@@ -40,7 +40,7 @@ function tiers(list: SessionMeta[], same = (a: SessionMeta, b: SessionMeta) => a
 }
 // On a shut machine or group: how many sessions in it wait on you, as the tab's icon counts them.
 function NeedBadge({ list }: { list: SessionMeta[] }) {
-  const n = list.filter((s) => s.kind === 'worker' && !s.archived && !s.dropped && (NEEDS_YOU.includes(s.status) || alertOf(s))).length
+  const n = list.filter((s) => s.kind === 'worker' && !s.archived && !s.dropped && (NEEDS_YOU.includes(s.status) && !isDone(s) || alertOf(s))).length
   return n > 0 ? <span className="need-badge">{Math.min(n, 99)}</span> : null
 }
 
@@ -590,9 +590,14 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
     const mine = !byDir && !!g.id
     const sg = mine ? sortable(`${machine}|groups`, g.id) : null
     const needs = list.filter((s) => own(s) <= 0)
+    // Done, ready to archive: rows of their own under a "Done" line, apart from the ones that need you.
+    // With all sessions shown, they stay in the tree, and only look done.
+    const done = shut || all ? [] : list.filter(isDone).sort((a, b) => b.lastActivity - a.lastActivity)
+    const doneKey = `done:${machine}:${g.id}`
+    const doneShut = st.collapsed.includes(doneKey)
     const rows = shut ? [] : all ? list : needs
     // The rest in the order they came, starred ones first, so that a critter keeps its place in the line.
-    const rest = all ? [] : list.filter((s) => own(s) > 0).sort((a, b) => star(a) - star(b) || a.createdAt - b.createdAt)
+    const rest = all ? [] : list.filter((s) => own(s) > 0 && !isDone(s)).sort((a, b) => star(a) - star(b) || a.createdAt - b.createdAt)
     // Shown as a tree, a session and those nested under it move as one.
     const ids = new Set(rows.map((x) => x.id))
     const nest = all && !shut
@@ -622,6 +627,19 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
           <button className="link" title={`New session in ${byDir ? g.name : g.id ? g.name : 'no group'}`} onClick={(e) => { e.stopPropagation(); onNew(folder, byDir ? '' : g.id) }}>+</button>
         </div>
         {kids(null).map((x) => branch(x, 0))}
+        {done.length > 0 && (
+          <div className={`done-list${doneShut ? ' shut' : ''}`} data-pid="done-list">
+            <div className="done-head" role="button" title="Sessions that said their task is done and wait for nothing. Archive them when you have seen the result."
+              onClick={() => { state.collapsed = doneShut ? state.collapsed.filter((n) => n !== doneKey) : [...state.collapsed, doneKey]; changed() }}>
+              <ChevronIcon size={10} className="done-chevron" />
+              <CheckIcon size={11} />
+              <span>Done</span>
+              <span className="done-count">{done.length}</span>
+              {done.length > 1 && <button className="link" title="Archive all the done sessions in this group" onClick={(e) => { e.stopPropagation(); for (const s of done) void closeSession(s.id) }}>Archive all</button>}
+            </div>
+            {!doneShut && done.map((s) => <Row key={s.id} s={s} active={st.selected === s.id} folder={!byDir} onMenu={onMenu} />)}
+          </div>
+        )}
         {!shut && rest.length > 0 && (
           <div className="dock">
             {rest.map((s) => {
@@ -629,7 +647,7 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
               const parent = s.parentId && m?.sessions.find((x) => x.id === s.parentId)
               return (
                 <button key={s.id} {...d} className={`face${st.selected === s.id ? ' active' : ''}${alertOf(s) ? ' alert' : ''}${d.className}`}
-                  data-tip={`${s.title}${parent ? ` (from ${parent.title})` : ''} · ${s.compacting ? 'compacting' : STATUS_LABEL[s.status]}`} data-tip-at="right" data-tip-touch
+                  data-tip={`${s.title}${parent ? ` (from ${parent.title})` : ''} · ${s.compacting ? 'compacting' : isDone(s) ? 'done' : STATUS_LABEL[s.status]}`} data-tip-at="right" data-tip-touch
                   onClick={() => select(s.id)} onPointerDown={(e) => start(e, `${machine}|dock`, s.id, g.id, true)} onContextMenu={(e) => onMenu(e, rowItems(s))}>
                   <SessionFace s={s} size={22} />
                   <Others s={s} dot />
@@ -689,12 +707,13 @@ function Row({ s, depth = 0, active, label, folder = true, onPointerDown, onMenu
   const { sessions } = useStore()
   const parent = sessions.find((x) => x.id === s.parentId)
   const asks = archiveAsksOf(sessions, s.id).length
+  const done = isDone(s) && s.kind === 'worker' && !s.archived && !s.dropped
   return (
-    <button className={`row${active ? ' active' : ''}${s.unread ? ' unread' : ''}${alertOf(s) ? ' alert' : ''}${s.status === 'error' ? ' error' : ''}`} style={{ paddingLeft: 10 + depth * 16 }} onClick={() => select(s.id)} onPointerDown={onPointerDown} onContextMenu={onMenu && ((e) => onMenu(e, rowItems(s)))}>
-      <SessionFace s={s} size={26} title={STATUS_LABEL[s.status]} />
+    <button className={`row${active ? ' active' : ''}${done ? ' done' : ''}${s.unread ? ' unread' : ''}${alertOf(s) ? ' alert' : ''}${s.status === 'error' ? ' error' : ''}`} style={{ paddingLeft: 10 + depth * 16 }} onClick={() => select(s.id)} onPointerDown={onPointerDown} onContextMenu={onMenu && ((e) => onMenu(e, rowItems(s)))}>
+      <SessionFace s={s} size={26} title={done ? 'done' : STATUS_LABEL[s.status]} />
       <span className="row-main">
         <span className="row-title">{machineOf(s.id) !== LOCAL && <GlobeIcon size={11} className="row-remote" title={`On ${machineOf(s.id)}`} />}{label ?? s.title}{parent && <span className="row-from"> (from {parent.title})</span>}</span>
-        <span className="row-sub">{[s.compacting && 'compacting', folder && nameOf(s.cwd), timeAgo(s.lastActivity)].filter(Boolean).join(' · ')}<SpendHint s={s} /><CacheHint s={s} /></span>
+        <span className="row-sub">{done && <><span className="row-done">Done</span> · </>}{[s.compacting && 'compacting', folder && nameOf(s.cwd), timeAgo(s.lastActivity)].filter(Boolean).join(' · ')}<SpendHint s={s} /><CacheHint s={s} /></span>
       </span>
       <Others s={s} />
       {!!s.pendingCritical && <span className="count critical" data-tip="Critical items" data-tip-at="right">{s.pendingCritical}</span>}
@@ -704,7 +723,7 @@ function Row({ s, depth = 0, active, label, folder = true, onPointerDown, onMenu
         <span className="row-close row-pickup" role="button" title="Pick up again" onClick={(e) => { e.stopPropagation(); void api(`/api/sessions/${s.id}`, 'PATCH', { dropped: false }) }}>↩</span>
       )}
       {s.kind === 'worker' && !s.archived && (
-        <span className="row-close" role="button" title="Archive session" onClick={(e) => { e.stopPropagation(); void closeSession(s.id) }}><XIcon size={12} /></span>
+        <span className={`row-close${done ? ' row-archive' : ''}`} role="button" title={done ? 'Done: archive session' : 'Archive session'} onClick={(e) => { e.stopPropagation(); void closeSession(s.id) }}>{done ? <CheckIcon size={13} /> : <XIcon size={12} />}</span>
       )}
     </button>
   )

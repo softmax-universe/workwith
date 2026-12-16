@@ -5,7 +5,7 @@
 // starred has a yellow aura round its critter, which glows and swells a little.
 
 import { useId } from 'react'
-import type { Status } from '../../../shared/types.ts'
+import type { SessionMeta, Status } from '../../../shared/types.ts'
 import type { Look } from '../../../shared/looks.ts'
 import { BODY_COLORS, DRAWINGS, partsOf, rects } from './looks.tsx'
 import { inkOn } from '../../../shared/appearance.ts'
@@ -13,7 +13,7 @@ import { inkOn } from '../../../shared/appearance.ts'
 
 // body: a colour of your own, in place of the look's; alert: whose badge to show, if not its own;
 // review: an open item is a review the agent asked for, so its "?" is orange;
-// done: the agent said the task is done (<task-done/>), so a finished turn shows a check.
+// done: the session is done and ready to archive (isDone), so it shows a check.
 type Props = { status: Status; fatigue: number; size?: number; title?: string; look?: Look; body?: string; alert?: Status; child?: boolean; review?: boolean; done?: boolean; starred?: boolean }
 
 // Drawn back to front.
@@ -90,10 +90,15 @@ export const BADGES: Partial<Record<Status, { ch: string; bg: string; fg: string
 
 const DONE_BADGE = { ch: '✓', bg: '#3fb950', fg: '#fff' }
 
-// The badge for a status: an orange "?" when the open item is a review, a check when a finished turn said the task is done.
+// Done, ready to archive: the agent's last turn said the task is done, and left nothing that waits for a
+// reply: no question, draft or review, and no critical item. Items to consider alone do not hold it back.
+export const isDone = (s: SessionMeta) => !!s.taskDone && !s.pendingReplies && !s.pendingCritical
+  && (s.status === 'waiting' || s.status === 'idle' || s.status === 'asking')
+
+// The badge for a status: an orange "?" when the open item is a review, a check when the session is done (isDone).
 export function badgeOf(status: Status, review?: boolean, done?: boolean) {
   if (status === 'asking' && review) return { ...BADGES.asking!, bg: '#e08a3c' }
-  if (done && (status === 'waiting' || status === 'idle')) return DONE_BADGE
+  if (done && (status === 'waiting' || status === 'idle' || status === 'asking')) return DONE_BADGE
   return BADGES[status]
 }
 
