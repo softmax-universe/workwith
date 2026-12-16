@@ -23,6 +23,7 @@
     "highlight.js": "^11.12.0",
     "marked": "^18.1.1",
     "marked-highlight": "^2.2.4",
+    "modern-screenshot": "^4.7.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "unicode-emoji-json": "^0.9.0",

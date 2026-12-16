@@ -1876,6 +1876,14 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .report-modal { display: flex; flex-direction: column; gap: 10px; width: min(560px, 92vw); }
 .report-modal input, .report-modal textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .report-modal textarea { resize: vertical; min-height: 120px; }
+.report-modal .report-shot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: calc(12px * var(--fs, 1)); }
+.report-modal .report-shot label { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13px * var(--fs, 1)); }
+.report-modal .report-shot input { width: auto; }
+.report-shot-thumb { padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: none; cursor: zoom-in; line-height: 0; flex: none; }
+.report-shot-thumb img { display: block; width: 120px; height: auto; }
+.report-shot-thumb.big { flex-basis: 100%; cursor: zoom-out; order: 3; }
+.report-shot-thumb.big img { width: 100%; }
+.report-shot > .muted { flex: 1 1 200px; }
 
 /* Listen (ListenBar.tsx): the bar above the composer, and the room's speech in the timeline. */
 .listen-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 24px 6px 72px; font-size: calc(12px * var(--fs, 1)); border-top: 1px solid var(--line); }

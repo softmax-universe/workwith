@@ -958,7 +958,7 @@ function issueTool(id: string): Tool {
     name: 'file_issue',
     description: "File an issue about this app (workwith, the UI you run in) for its improvement loop: a bug, a rough edge, or a feature that would help you or the user. File one when the app gets in your way or misbehaves, or when the user says something is a workwith bug. The loop builds tiny ones and ships them to main by itself, and prototypes larger ones. Say what is wrong or wanted, where, and how to see it. Keep personal data out: no names of real people, emails, home paths or session text that is not needed.",
     inputSchema: { type: 'object', required: ['title', 'body'], properties: { title: { type: 'string' }, body: { type: 'string', description: 'Markdown' } } },
-    run: async (args) => `Filed: ${await fileIssue({ title: String(args?.title ?? ''), body: String(args?.body ?? ''), by: null, agent: { session: id } })}`,
+    run: async (args) => `Filed: ${(await fileIssue({ title: String(args?.title ?? ''), body: String(args?.body ?? ''), by: null, agent: { session: id } })).url}`,
   }
 }
 
@@ -1383,7 +1383,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (a === 'issues' && method === 'POST' && !id) {
     const body = await json(req)
-    try { return send(res, 200, { url: await fileIssue({ title: String(body.title ?? ''), body: String(body.body ?? ''), by: personOf(req) }) }) } catch (e) { throw new HttpError(400, (e as Error).message) }
+    try { return send(res, 200, await fileIssue({ title: String(body.title ?? ''), body: String(body.body ?? ''), by: personOf(req), shot: body.shot })) } catch (e) { throw new HttpError(400, (e as Error).message) }
   }
   if (a === 'settings' && method === 'PUT') {
     const body = await json(req)

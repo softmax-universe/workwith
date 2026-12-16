@@ -8,7 +8,7 @@ import path from 'node:path'
 
 // loop.ts reads the data folder (server/store.ts) when it loads: a temporary one.
 process.env.CODINGER_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-test-'))
-const { byOwner, diffLines, parseKind } = await import('./loop.ts')
+const { byOwner, diffLines, parseKind, shotBytes, shotLine } = await import('./loop.ts')
 
 test('parseKind takes the JSON from the answer, and says complex when unsure', () => {
   assert.deepEqual(parseKind('{"kind": "tiny", "why": "a typo"}'), { kind: 'tiny', why: 'a typo' })
@@ -35,4 +35,15 @@ test('byOwner trusts the desk login over the GitHub author, and a go label over 
 test('diffLines adds the added and removed lines, and skips binary files', () => {
   assert.equal(diffLines('3\t1\ta.ts\n10\t0\tb.ts\n-\t-\timg.png\n'), 14)
   assert.equal(diffLines(''), 0)
+})
+
+test('shotBytes takes a PNG data URL only, and shotLine finds the filed screenshot in a body', () => {
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(16)]).toString('base64')
+  assert.equal(shotBytes(`data:image/png;base64,${png}`), png)
+  assert.equal(shotBytes(`data:image/png;base64,${Buffer.from('<svg onload=x>').toString('base64')}`), null)
+  assert.equal(shotBytes(`data:image/svg+xml;base64,${png}`), null)
+  assert.equal(shotBytes(undefined), null)
+  const body = 'Text\n\n![Screenshot of the page](https://github.com/o/issues/blob/main/screens/filed/17-ab12.png?raw=true)\n'
+  assert.match(shotLine({ body }, { repo: 'o/issues' }, '/tmp/out'), /repos\/o\/issues\/contents\/screens\/filed\/17-ab12\.png .*\/tmp\/out\/filed\.png/)
+  assert.equal(shotLine({ body: 'Text ![x](https://example.com/a.png)' }, { repo: 'o/issues' }, '/tmp/out'), '')
 })

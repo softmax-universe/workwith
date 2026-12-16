@@ -16,6 +16,7 @@
 // The gate tests the very commit it pushes, so main only gets what built and passed.
 
 import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -98,18 +99,40 @@ const git = (dir: string, ...args: string[]) => run('git', ['-C', dir, ...args])
 
 // ---- filing ------------------------------------------------------------------
 
+// A screenshot of the page (a PNG data URL, taken in the browser) as its bytes in base64; null
+// when it is not a PNG or too large to put in the repo.
+const SHOT_MAX = 8 << 20
+export function shotBytes(shot: unknown): string | null {
+  const m = typeof shot === 'string' ? /^data:image\/png;base64,([A-Za-z0-9+/]+=*)$/.exec(shot) : null
+  if (!m || m[1].length > SHOT_MAX * 4 / 3) return null
+  return Buffer.from(m[1], 'base64').subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? m[1] : null
+}
+const SHOT_REF = /!\[Screenshot of the page\]\(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[^/)]+\/(screens\/filed\/[\w.-]+\.png)\?raw=true\)/
+
 // File an issue; its address. by: who filed it, as the proxy names them (null: nobody named).
-export async function fileIssue(o: { title: string; body: string; by: Person | null; agent?: { session: string } }): Promise<string> {
+// shot: a screenshot of the page; it goes up to the issues repo (private, unlike the code)
+// and into the body as an image. An upload that fails does not stop the issue: shot is then
+// false in the answer.
+export async function fileIssue(o: { title: string; body: string; by: Person | null; agent?: { session: string }; shot?: unknown }): Promise<{ url: string; shot: boolean }> {
   const c = cfg()
   if (!c?.repo) throw new Error('No issues repo is set (settings.json: issues.repo)')
   const title = o.title.replace(/\s+/g, ' ').trim().slice(0, 200)
   if (!title) throw new Error('Give a title')
+  let image = ''
+  const bytes = shotBytes(o.shot)
+  if (bytes) {
+    const at = `screens/filed/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.png`
+    try {
+      const r = JSON.parse(await gh(['api', '-X', 'PUT', `repos/${c.repo}/contents/${at}`, '--input', '-'], JSON.stringify({ message: 'Screenshot for a filed issue', content: bytes })))
+      image = `\n\n![Screenshot of the page](${r.content.html_url}?raw=true)`
+    } catch (e) { console.warn('[loop] screenshot of a filed issue:', (e as Error).message) }
+  }
   const who = o.agent ? `an agent in session ${o.agent.session}` : o.by ? o.by.name : 'someone'
   const meta = { by: o.agent ? null : o.by?.login ?? null, via: o.agent ? 'agent' : 'button', desk: ctx.desk, ...(o.agent ? { session: o.agent.session } : {}) }
-  const body = `${o.body.trim()}\n\n---\n_Filed by ${who} on ${ctx.desk}._\n<!-- workwith-loop ${JSON.stringify(meta)} -->\n`
+  const body = `${o.body.trim()}${image}\n\n---\n_Filed by ${who} on ${ctx.desk}._\n<!-- workwith-loop ${JSON.stringify(meta)} -->\n`
   const out = await gh(['issue', 'create', '-R', c.repo, '--title', title, '--body-file', '-'], body)
   setTimeout(() => void tick(), 2000)
-  return out.trim().split('\n').pop()!
+  return { url: out.trim().split('\n').pop()!, shot: !!image }
 }
 
 // The issues of the issues repo that a commit message names (`Issue: <repo>#<n>`, as the
@@ -227,6 +250,12 @@ async function take(i: Issue, labels: string[]) {
   save()
 }
 
+// The line that tells the worker how to get the screenshot filed with the issue, if it has one.
+export function shotLine(i: { body?: string | null }, c: { repo: string }, out: string): string {
+  const at = SHOT_REF.exec(i.body ?? '')?.[1]
+  return at ? `\n- The issue has a screenshot of the page as the reporter saw it. Get it with \`mkdir -p ${out} && ${GH.join(' ')} api repos/${c.repo}/contents/${at} -H 'Accept: application/vnd.github.raw' > ${out}/filed.png\`, and look at it before you start.` : ''
+}
+
 function prompt(i: Issue, j: Job, out: string, c: IssuesConfig): string {
   const port = 4700 + (j.n % 100)
   const common = `[workwith improvement loop] Issue #${j.n} in ${c.repo}: "${i.title}"
@@ -238,7 +267,7 @@ You work in ${j.dir}, a git worktree on branch \`${j.branch}\`, made from origin
 - Install with \`npm ci\`. Build with \`npm run build\`. Test with \`CODINGER_HOME=$(mktemp -d) npm test\`: never without a temporary CODINGER_HOME, so the tests cannot touch this desk's data.
 - Commit on \`${j.branch}\`. End each commit message with the line \`Issue: ${c.repo}#${j.n}\`. Never push to main and never merge: the loop does that after its own checks.
 - Keep personal data out of the code, the commits and the result: no names of real people, no emails, no home folder paths, no text from other sessions.
-- Write down each choice you make that matters.`
+- Write down each choice you make that matters.${shotLine(i, c, out)}`
   const ship = `
 - This is the ship path. Keep the change small and focused: the loop ships it only when the diff is at most ${opt('maxDiff')} lines (added plus removed). If the issue truly needs more, or needs a design choice, build it as a prototype and set "way": "proto" in the result.`
   const proto = `
