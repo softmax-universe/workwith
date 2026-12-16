@@ -1899,3 +1899,7 @@ button.speech-name:not(.named) { font-style: italic; }
 .speech-fix-edit { font: inherit; width: calc(100% - 6em); vertical-align: top; }
 .speech-name-box { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-right: 6px; }
 button.speech-name.line { text-decoration: underline dotted; text-underline-offset: 3px; }
+/* A message sent while offline (SessionView Outbox): it waits in the browser and goes when the connection is back. Quiet: a muted line, not a warning. */
+.outbox { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 5px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: calc(12.5px * var(--fs, 1)); }
+.outbox-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outbox button { flex: none; }

@@ -281,6 +281,7 @@ const hooks: Hooks = {
     authNeeded(why)
   },
   limitHit: (s, resetsAt) => { limitHit(resetsAt); setTimeout(() => s.retryAfterSignIn((p) => hiddenFor(s, p)), 500) },
+  online: (s) => s.retryAfterSignIn((p) => hiddenFor(s, p)),
   truncate: (s, seq) => { broadcast({ type: 'truncate', sessionId: s.meta.id, seq }); metaChanged() },
   usage: (u) => { meter.limit(u); costs.limit(u); usage = { ...u, rate: meter.rate() }; broadcast({ type: 'usage', usage }) },
   commands: (s, list) => {
@@ -1832,7 +1833,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       // name shows up, Claude learns whose login it is.
       const h = hiddenFor(s, p), a = answered(s.meta.id)
       const hidden = [a, h.hidden, speakerNote(s, p)].filter(Boolean).join('\n\n')
-      s.send(p, { ...h, ...(hidden ? { hidden } : {}), ...(me ? { by: me } : {}) })
+      // A message the page kept while it was offline (web/src/store.ts outbox): how long it waited there.
+      const waited = Number(body.waitedMs)
+      const late = waited > 0 && waited < 30 * 86_400_000 ? { ms: waited, why: 'the connection was down' } : undefined
+      s.send(p, { ...h, ...(hidden ? { hidden } : {}), ...(me ? { by: me } : {}), ...(late ? { late } : {}) })
       userWrote(s)
       if (held.length) { s.meta.held = []; metaChanged() }
       if (live.length) {

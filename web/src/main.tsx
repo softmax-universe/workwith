@@ -229,7 +229,7 @@ function Offline() {
   const at = st.seenAt ? new Date(st.seenAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : null
   return (
     <div className="offline-toast"><span className="conn off" />Not connected{st.web ? ` to ${labelOf(currentMachine())}` : ''}. Reconnecting…
-      {at && <> This is how things were at {at}. You can write replies; they wait here until the connection is back.</>}
+      {at && <> This is how things were at {at}. Messages you send wait here and go when the connection is back.</>}
     </div>
   )
 }

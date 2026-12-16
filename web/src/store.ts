@@ -33,6 +33,9 @@ export type LineDraft = { id: string; kind: 'line'; createdAt: number } & LineCo
 export type ArtDraft = { id: string; kind: 'artifact'; anchor: ArtifactAnchor; quote: string; text: string; images: ImageRef[]; createdAt: number; reaction?: boolean }
 export type Draft = NoteDraft | ArtDraft | AnswerDraft | DismissDraft | DoneDraft | CheckDraft | VerdictDraft | LineDraft
 export type Composer = { text: string; images: ImageRef[] }
+// A message sent while the page had no connection to its server: what goes, and what it came
+// from (your drafts and message box), so Cancel puts them back.
+export type Outbox = { at: number; parts: Part[]; inbox: string[]; drafts: Draft[]; composer: Composer }
 
 // One Codinger server: this page's own (LOCAL), or another machine through
 // web.codinger.app (server/remote.ts). On web.codinger.app every machine is remote.
@@ -75,6 +78,7 @@ type State = {
   selected: string
   drafts: Record<string, Draft[]>
   composer: Record<string, Composer>
+  outbox: Record<string, Outbox>     // messages you sent while offline, by session: they go when the connection is back
   focus: string | null       // a draft id whose textarea should take focus
   showArchived: boolean
   error: string | null
@@ -147,6 +151,7 @@ export const state = {
   selected: saved(mine('codinger.selected'), 'lead'),
   drafts: saved(mine('codinger.drafts'), saved('codinger.drafts', {})),
   composer: saved(mine('codinger.composer'), {}),
+  outbox: saved(mine('codinger.outbox'), {}),
   focus: null,
   showArchived: false,
   sideOpen: false,
@@ -253,8 +258,38 @@ export const ROOT: string = (window as { __root?: string }).__root ?? ''
 export const baseOf = (machine: string) => !machine ? ROOT : state.web ? `/m/${machine}` : `/api/remote/m/${machine}`
 export const urlOf = (path: string, machine = currentMachine()) => baseOf(machine) + path
 // An image or file the server keeps (/api/images/…), from the current session's machine.
+// Images pasted while offline: their data waits here, under a stand-in URL that reads as an
+// upload (shared/images.ts), until the message goes (uploadPending). A reload keeps them while
+// localStorage has room.
+const pendingImages: Record<string, string> = saved(mine('codinger.pendingImages'), {})
+const PENDING = /\/api\/images\/pending_\w+\.(?:png|jpg|gif|webp)/g
+const savePending = () => { try { localStorage.setItem(mine('codinger.pendingImages'), JSON.stringify(pendingImages)) } catch { /* full: it lasts as long as the page */ } }
+export function holdImage(dataUrl: string, type: string): ImageRef {
+  const ext = ({ 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' } as Record<string, string>)[type] ?? 'png'
+  const url = `/api/images/pending_${uid()}.${ext}`
+  pendingImages[url] = dataUrl
+  savePending()
+  return { url, mediaType: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` }
+}
+// Upload the images a message holds; throws OfflineError while there is no connection.
+async function uploadPending(parts: Part[], machine: string): Promise<Part[]> {
+  let s = JSON.stringify(parts)
+  const urls = new Set([...s.matchAll(PENDING)].map((m) => m[0]))
+  if (!urls.size) return parts
+  for (const url of urls) {
+    const dataUrl = pendingImages[url]
+    const ref = dataUrl ? await api<ImageRef>('/api/images', 'POST', { dataUrl }, machine, { offline: true }) : null
+    s = s.replaceAll(url, ref?.url ?? '')
+  }
+  // An image whose data is gone (a reload with a full localStorage) drops out.
+  const out = (JSON.parse(s) as Part[]).map((p) => ({ ...p, text: p.text.replaceAll('![image]()', ''), ...(p.images ? { images: p.images.filter((i) => i.url) } : {}) }))
+  for (const url of urls) delete pendingImages[url]
+  savePending()
+  return out
+}
+
 export const media = (url: string, machine = currentMachine()) =>
-  state.share && /^\/api\/(images|media)\//.test(url) ? state.share.file(url) : url.startsWith('/api/') ? urlOf(url, machine) : url
+  pendingImages[url] ?? (state.share && /^\/api\/(images|media)\//.test(url) ? state.share.file(url) : url.startsWith('/api/') ? urlOf(url, machine) : url)
 
 Object.defineProperties(state, {
   sessions: {
@@ -316,6 +351,7 @@ export function changed() {
   persistTimer = window.setTimeout(() => {
     localStorage.setItem(mine('codinger.drafts'), JSON.stringify(state.drafts))
     localStorage.setItem(mine('codinger.composer'), JSON.stringify(state.composer))
+    localStorage.setItem(mine('codinger.outbox'), JSON.stringify(state.outbox))
     localStorage.setItem(mine('codinger.selected'), JSON.stringify(state.selected))
     localStorage.setItem('codinger.showSteps', JSON.stringify(state.showSteps))
     localStorage.setItem('codinger.touchPick', JSON.stringify(state.touchPick))
@@ -411,7 +447,11 @@ export function useStore(): State {
 
 // A call to a Codinger server: a session's own machine for /api/sessions/<id>/…,
 // else `machine`, else the current one.
-export async function api<T = any>(path: string, method = 'POST', body?: unknown, machine?: string): Promise<T> {
+// The request did not reach the server, or the server's proxy said it is not there.
+export class OfflineError extends Error {}
+
+// opts.offline: throw OfflineError when the server cannot be reached, with no error shown.
+export async function api<T = any>(path: string, method = 'POST', body?: unknown, machine?: string, opts: { offline?: boolean } = {}): Promise<T> {
   // Until /_remote/whoami answers, this page does not know if it is web.codinger.app, where a
   // call to its own server goes to the hub; the panels that load at once ask before that.
   if (whoami) await whoami
@@ -421,11 +461,15 @@ export async function api<T = any>(path: string, method = 'POST', body?: unknown
   // On web.codinger.app every server is a machine's: until the list of machines comes there is
   // none to ask, and the hub would answer with its page.
   if (state.web && !machine) throw new Error(`${method} ${path}: no machine yet`)
-  const r = await fetch(urlOf(path, machine), {
-    method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  let r: Response
+  try {
+    r = await fetch(urlOf(path, machine), {
+      method,
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch (e) { if (opts.offline) throw new OfflineError(String(e)); throw e }
+  if (opts.offline && (r.status === 502 || r.status === 503 || r.status === 504)) throw new OfflineError(`${r.status}`)
   // A page, not an answer: the request went to a server that does not have this route.
   if (r.ok && r.headers.get('content-type')?.startsWith('text/html')) showError(`${method} ${path}: the server sent a page, not an answer`)
   const j = await r.json().catch(() => ({}))
@@ -508,6 +552,7 @@ function connect(machine: string) {
     // Anything that happened while we were away: reload what we had open.
     for (const id of Object.keys(state.events)) if (machineOf(id) === machine) void loadEvents(id, true)
     changed()
+    void flushOutbox(machine)
   }
   ws.onclose = () => {
     sockets.delete(machine)
@@ -864,10 +909,69 @@ export async function sendQueued(sid: string, alsoDismiss: { key: string; label:
   if (!parts.length && !m?.held?.length && !othersLive(m).length) return
   const went = new Map(draftsOf(sid).map((d) => [d.id, JSON.stringify(d)]))
   const c = composerOf(sid)
-  await api(`/api/sessions/${sid}/send`, 'POST', { parts, inbox: inboxOf(sid).map((i) => i.id), client: CLIENT })
+  const inbox = inboxOf(sid).map((i) => i.id)
   // What you wrote or changed while the message was on its way stays.
-  state.drafts[sid] = draftsOf(sid).filter((d) => went.get(d.id) !== JSON.stringify(d))
-  if (composerOf(sid).text === c.text && JSON.stringify(composerOf(sid).images) === JSON.stringify(c.images)) state.composer[sid] = { text: '', images: [] }
+  const clear = () => {
+    state.drafts[sid] = draftsOf(sid).filter((d) => went.get(d.id) !== JSON.stringify(d))
+    if (composerOf(sid).text === c.text && JSON.stringify(composerOf(sid).images) === JSON.stringify(c.images)) state.composer[sid] = { text: '', images: [] }
+  }
+  // No connection to the server: the message waits in this browser and goes when it is back.
+  const toOutbox = () => {
+    const was = state.outbox[sid]
+    const sent = draftsOf(sid).filter((d) => went.has(d.id))
+    state.outbox[sid] = was
+      ? { at: was.at, parts: [...was.parts, ...parts], inbox: [...was.inbox, ...inbox], drafts: [...was.drafts, ...sent], composer: { text: [was.composer.text, c.text].filter((t) => t.trim()).join('\n\n'), images: [...was.composer.images, ...c.images] } }
+      : { at: Date.now(), parts, inbox, drafts: sent, composer: c }
+    clear()
+    changed()
+  }
+  if (!parts.length) return send()
+  if (!state.machines[machineOf(sid)]?.connected) return toOutbox()
+  try { await api(`/api/sessions/${sid}/send`, 'POST', { parts: await uploadPending(parts, machineOf(sid)), inbox, client: CLIENT }, undefined, { offline: true }) }
+  catch (e) { if (e instanceof OfflineError) return toOutbox(); throw e }
+  clear()
+  changed()
+  async function send() {
+    await api(`/api/sessions/${sid}/send`, 'POST', { parts, inbox, client: CLIENT })
+    clear()
+    changed()
+  }
+}
+
+// The connection to a machine is back: what waited for it goes, oldest first, with how long it
+// waited, so the transcript and Claude can tell (shared/late.ts).
+let flushing = false
+export async function flushOutbox(machine: string) {
+  if (flushing) return
+  flushing = true
+  try {
+    const waiting = Object.entries(state.outbox).filter(([sid]) => machineOf(sid) === machine).sort((a, b) => a[1].at - b[1].at)
+    for (const [sid, o] of waiting) {
+      if (state.outbox[sid] !== o) continue
+      try {
+        await api(`/api/sessions/${sid}/send`, 'POST', { parts: await uploadPending(o.parts, machine), inbox: o.inbox, client: CLIENT, waitedMs: Date.now() - o.at }, undefined, { offline: true })
+      } catch (e) {
+        if (e instanceof OfflineError) return
+        // The server refused it (a critical item to answer, a session that is gone): back into the message box.
+        cancelOutbox(sid)
+        continue
+      }
+      if (state.outbox[sid] === o) delete state.outbox[sid]
+      else if (state.outbox[sid]) state.outbox[sid] = { ...state.outbox[sid], parts: state.outbox[sid].parts.slice(o.parts.length) }
+      changed()
+    }
+  } finally { flushing = false }
+}
+
+// Take a waiting message back: its drafts and text go back where they were.
+export function cancelOutbox(sid: string) {
+  const o = state.outbox[sid]
+  if (!o) return
+  delete state.outbox[sid]
+  const have = new Set(draftsOf(sid).map((d) => d.id))
+  state.drafts[sid] = [...o.drafts.filter((d) => !have.has(d.id)), ...draftsOf(sid)]
+  const c = composerOf(sid)
+  state.composer[sid] = { text: [o.composer.text, c.text].filter((t) => t.trim()).join('\n\n'), images: [...o.composer.images, ...c.images] }
   changed()
 }
 

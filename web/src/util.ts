@@ -4,7 +4,7 @@ import { highlight } from './highlight.ts'
 import DOMPurify from 'dompurify'
 import type { ImageRef } from '../../shared/types.ts'
 import { MEDIA_URL, embedOf, mediaKind } from '../../shared/media.ts'
-import { api, localId, media, state } from './store.ts'
+import { OfflineError, api, holdImage, localId, media, state } from './store.ts'
 import { frameBoxHtml } from './frameZoom.tsx'
 
 export const marked = new Marked(
@@ -171,7 +171,9 @@ export async function uploadImage(file: Blob, machine?: string): Promise<ImageRe
     r.onerror = rej
     r.readAsDataURL(blob)
   })
-  return api<ImageRef>('/api/images', 'POST', { dataUrl }, machine)
+  // Offline, the image waits in this browser and uploads when its message goes (store.ts holdImage).
+  try { return await api<ImageRef>('/api/images', 'POST', { dataUrl }, machine, { offline: true }) }
+  catch (e) { if (e instanceof OfflineError) return holdImage(dataUrl, blob.type); throw e }
 }
 
 export function imagesFrom(dt: DataTransfer | null): File[] {

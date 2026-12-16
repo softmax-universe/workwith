@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Held as HeldReplies, Mail, Part, PermissionMode, SessionMeta, SlashCommand } from '../../../shared/types.ts'
 import { MAX_RUN } from '../../../shared/mail.ts'
-import { agentName, api, archiveAsksOf, changed, closeSession, composerOf, draftsOf, hasContent, loadEvents, othersLive, queuedParts, select, sendQueued, senders, setComposer, state, undismissItem, useStore, deselect, globalId, machineOf, localId, quietly, panelOf, setPanel, type PanelTab } from '../store.ts'
+import { agentName, api, archiveAsksOf, cancelOutbox, changed, closeSession, composerOf, draftsOf, hasContent, loadEvents, othersLive, queuedParts, select, sendQueued, senders, setComposer, state, undismissItem, useStore, deselect, globalId, machineOf, localId, quietly, panelOf, setPanel, type PanelTab } from '../store.ts'
+import { withoutImages } from '../../../shared/images.ts'
 import { fatigue, kTokens } from '../util.ts'
 import { Mascot, STATUS_LABEL } from './Mascot.tsx'
 import { SessionFace } from './ProjectIcon.tsx'
@@ -615,6 +616,7 @@ export function Composer({ m, attachRef }: { m: SessionMeta; attachRef?: React.R
       {asks.length > 0 && <div className="inbox">{asks.map(({ to, mail }) => <ArchiveAsk key={mail.id} to={to} x={mail} />)}</div>}
       <Inbox m={m} />
       <Held m={m} />
+      <Outbox sid={m.id} />
       {(!!m.mail?.length || notes > 0 || verdicts > 0 || reactions > 0 || answers > 0 || dismissed > 0 || done > 0 || checks > 0 || open.length > 0) && (
         <div className="queue">
           <Mailbox m={m} />
@@ -776,3 +778,20 @@ export function SessionView({ id, extra }: { id: string; extra?: React.ReactNode
 // The least widths of the conversation and of the panel beside it.
 const CONVERSATION_MIN = 380
 const PANEL_MIN = 260
+
+// A message you sent while the page had no connection to its server: it goes by itself when the
+// connection is back (store.ts flushOutbox), and Claude hears how late it is.
+function Outbox({ sid }: { sid: string }) {
+  const st = useStore()
+  const o = st.outbox[sid]
+  if (!o) return null
+  const text = o.parts.map((p) => p.kind === 'text' || p.kind === 'note' || p.kind === 'answer' ? withoutImages(p.text) : '').filter((t) => t.trim()).join(' · ')
+  const at = new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return (
+    <div className="outbox" data-pid="outbox">
+      <span className="conn off" />
+      <span className="outbox-text">Not connected. Your message from {at} goes when the connection is back{text ? <>: <i>{text.length > 120 ? text.slice(0, 120) + '…' : text}</i></> : '.'}</span>
+      <button onClick={() => cancelOutbox(sid)}>Cancel</button>
+    </div>
+  )
+}

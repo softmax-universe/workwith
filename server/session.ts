@@ -26,6 +26,8 @@ import { keepMediaIn } from './media.ts'
 import { addSpend, costOf } from '../shared/prices.ts'
 import { appendEvent, imageFile, knownWindow, learnModel, learnWindow, promptFile, readEvents, writeEvents } from './store.ts'
 import { gapNote, lastSaid, resendNote } from '../shared/gap.ts'
+import { LATE_MS, lateHidden, lateNotice, type Late } from '../shared/late.ts'
+import { NET_ERROR, whenOnline } from './netwatch.ts'
 
 export type Hooks = {
   meta(s: Session): void
@@ -35,6 +37,8 @@ export type Hooks = {
   authFailed(s: Session, why: 'missing' | 'stale'): void
   // The plan's usage limit stopped a turn (server/billing.ts); resetsAt in seconds.
   limitHit(s: Session, resetsAt?: number): void
+  // The model's API answers again after this session's message could not reach it.
+  online(s: Session): void
   usage(u: Usage): void
   commands(s: Session, list: SlashCommand[]): void
   mcpServers(s: Session): Record<string, unknown> | null   // MCP servers to add once the process starts
@@ -70,6 +74,8 @@ export class Session {
   private interrupted = false
   private authRetry: number | null = null  // a message that failed for want of a login, to send again
   private limited: { resetsAt?: number } | null = null  // the plan's limit stopped this turn
+  private retryWhy: string | null = null  // why authRetry waits, for the note of its delay
+  private netTries = 0  // sends of the same message again after the network was down (server/netwatch.ts)
   private terminalOnly = new Set(['doctor', 'color', 'focus', 'reload-plugins', 'heapdump'])
   private pending = new Map<string, { input: any; suggestions: any[] }>()
   // The prompt cache's clock starts when an API call starts, which the stream doesn't
@@ -351,8 +357,10 @@ export class Session {
   // `hidden` is appended to what Claude sees but left out of the transcript
   // (the lead's board snapshot). `tasks`: the tasks whose end it tells of.
   // `before`: the same, at the top (when a message that failed goes again).
-  send(parts: Part[], opts: { from?: string; hidden?: string; before?: string; by?: Person; tasks?: string[] } = {}) {
+  // `late`: the message waited for a connection (shared/late.ts); the transcript and Claude hear of it.
+  send(parts: Part[], opts: { from?: string; hidden?: string; before?: string; by?: Person; tasks?: string[]; late?: Late } = {}) {
     const { from, hidden, before, by, tasks } = opts
+    const late = opts.late && opts.late.ms >= LATE_MS ? opts.late : undefined
     const only = slashCommand(parts)
     if (only) return this.command(only, from)
     const content: any[] = []
@@ -385,6 +393,7 @@ export class Session {
     }
     if (!content.length) throw new Error('Nothing to send')
     if (hidden) addText(hidden)
+    if (late) addText(lateHidden(late))
     const uuid = randomUUID()
     this.callFrom = Date.now()
     this.write({ type: 'user', uuid, message: { role: 'user', content } })
@@ -396,7 +405,8 @@ export class Session {
     this.meta.taskDone = false
     this.meta.error = null
     this.wrote(parts, by, Date.now())
-    this.record('user', { parts, uuid, csid: this.meta.claudeSessionId, ...(from ? { from } : {}), ...(by ? { by } : {}), ...(tasks?.length ? { tasks } : {}) })
+    this.record('user', { parts, uuid, csid: this.meta.claudeSessionId, ...(from ? { from } : {}), ...(by ? { by } : {}), ...(tasks?.length ? { tasks } : {}), ...(late ? { late: late.ms } : {}) })
+    if (late) this.notice(lateNotice(late))
     this.refresh()
   }
 
@@ -471,11 +481,13 @@ export class Session {
     this.hooks.authFailed(this, why)
   }
 
-  // Signed in again: the message that failed goes again, in its own place, with when it was
-  // written. A turn that failed before the desk last started has only its error to say so;
-  // that one goes again for up to 14 days.
+  // Signed in again, or the network is back (retryWhy): the message that failed goes again, in
+  // its own place, with when it was written. A turn that failed before the desk last started has
+  // only its error to say so; that one goes again for up to 14 days.
   // True if a message went again.
   retryAfterSignIn(extra: (parts: Part[]) => { hidden?: string; tasks?: string[] }): boolean {
+    const why = this.retryWhy
+    this.retryWhy = null
     const ev = this.getEvents()
     const lastUser = ev.findLast((x) => x.t === 'user')
     const seq = this.authRetry ?? (this.failedForLogin() && lastUser && Date.now() - lastUser.ts < 14 * 86_400_000 ? lastUser.seq : null)
@@ -485,8 +497,11 @@ export class Session {
     if (e?.t !== 'user' || ev.some((x) => x.t === 'user' && x.seq > seq)) return false
     try { this.rewind(seq) } catch { this.detach() }
     const opts = extra(e.parts)
-    const before = resendNote(e.ts) ?? undefined
-    this.send(e.parts, { ...opts, ...(before ? { before } : {}), ...(e.from ? { from: e.from } : {}), ...(e.tasks || opts.tasks ? { tasks: [...e.tasks ?? [], ...opts.tasks ?? []] } : {}) })
+    // Back from the network: how long it waited here, and before it came here (a page that was offline).
+    // Back from a login: when it was written (resendNote).
+    const late = why ? { ms: Date.now() - e.ts + (e.late ?? 0), why } : undefined
+    const before = late ? undefined : resendNote(e.ts) ?? undefined
+    this.send(e.parts, { ...opts, ...(before ? { before } : {}), ...(e.from ? { from: e.from } : {}), ...(e.by ? { by: e.by } : {}), ...(e.tasks || opts.tasks ? { tasks: [...e.tasks ?? [], ...opts.tasks ?? []] } : {}), ...(late ? { late } : {}) })
     return true
   }
 
@@ -494,6 +509,19 @@ export class Session {
   failedForLogin(): boolean {
     const err = this.meta.error
     return !!err && !this.outstanding && (AUTH_ERROR.test(err) || STALE_LOGIN.test(err) || err === STALE_LOGIN_TEXT)
+  }
+
+  // The model's API could not be reached: the message goes again once it can (server/netwatch.ts).
+  // A message that fails this way again and again stops after a few tries, with its error.
+  private netDown() {
+    const last = this.getEvents().findLast((e) => e.t === 'user')
+    if (!last || this.authRetry != null) return
+    if (this.netTries >= 5) { this.netTries = 0; return }
+    this.netTries++
+    this.authRetry = last.seq
+    this.retryWhy = 'the connection to the model was down'
+    this.notice('The model could not be reached. This message goes again when the connection is back.')
+    whenOnline(() => this.hooks.online(this))
   }
 
   interrupt() {
@@ -649,7 +677,8 @@ export class Session {
           if (stale) m.error = STALE_LOGIN_TEXT
           if ((stale || AUTH_ERROR.test(m.error)) && this.authRetry == null) this.authError(stale ? 'stale' : 'missing')
           if (LIMIT_ERROR.test(m.error) && onPlan()) this.limited ??= {}
-        }
+          if (NET_ERROR.test(m.error) && !this.limited) this.netDown()
+        } else if (msg.num_turns > 0) this.netTries = 0
         if (this.limited) {
           const { resetsAt } = this.limited
           this.limited = null
