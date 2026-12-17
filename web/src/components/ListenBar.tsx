@@ -33,7 +33,7 @@ export function ListenBar({ m }: { m: SessionMeta }) {
     <div className="listen-bar" data-pid="listen-bar">
       <button className="link" onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>
       {other && <span className="muted">The listener now listens in “{other.title}”.</span>}
-      {!alive && <span className="muted">No listener runs. Start live/listen.py on the computer in the room.</span>}
+      {!alive && <span className="muted">No listener runs. Start one on the computer in the room: <a href="https://github.com/softmax-universe/workwith/blob/main/docs/listener.md" target="_blank" rel="noreferrer">how to build a listener</a>.</span>}
     </div>
   )
   return (

@@ -278,7 +278,7 @@ export type Settings = {
   // codeRepo: the code's repo, for links. checkout: the clone that worktrees come from.
   // Unset: workwith.json's (server/store.ts); null: no issues on this desk.
   // Listen (server/listen.ts): a listener on a machine in the room transcribes speech into
-  // the session you choose. Off unless set.
+  // the session you choose (docs/listener.md: how to build one). Off unless set.
   listen?: boolean
   issues?: {
     repo: string; loop?: boolean; owners?: string[]; codeRepo?: string; checkout?: string

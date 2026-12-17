@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { keepListenIn, listenStatus, setTarget, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, takes, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -1273,13 +1273,15 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       broadcastListen()
       return send(res, 200, listenStatus())
     }
-    // Segments for a session that stopped listening still go in: they were said while it listened.
+    // Only what was said while the session listened goes in (takes): after Stop, the rest is dropped,
+    // and the answer tells the listener so.
     if (method === 'POST' && id === 'segments') {
       const body = await json(req)
       const s = sessions.get(String(body.target ?? ''))
       if (!s) throw new HttpError(404, 'No such session')
-      for (const seg of cleanSegments(body.segments)) s.speech(seg)
-      return send(res, 200, { ok: true })
+      const segs = cleanSegments(body.segments), ok = segs.filter((seg) => takes(s.meta.id, seg.t0))
+      for (const seg of ok) s.speech(seg)
+      return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, target: listenStatus().target })
     }
   }
   if (a === 'tasks') {

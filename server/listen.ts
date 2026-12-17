@@ -3,8 +3,8 @@
 // Claude gets the segments it has not heard with the next message to it (a 'speech' part),
 // or when you press Send in the session. Off unless the listen setting is on.
 //
-// The listener is a script outside Codinger (corpus-pipeline's live/listen.py): it asks
-// GET /api/listen which session listens, and posts segments to POST /api/listen/segments.
+// The listener is a program outside Codinger: it asks GET /api/listen which session listens,
+// and posts segments to POST /api/listen/segments. docs/listener.md says what it must do.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,19 +12,27 @@ import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
 import { speakerOf, speechText, unheard, voiceNumbers, type SpeechPart } from '../shared/listen.ts'
 
 // The session that listens survives a restart of Codinger (a listener in the room goes on):
-// index.ts names the file it is kept in.
+// index.ts names the file it is kept in. So does when each session stopped (stopped: id -> ms).
 let file: string | null = null
 let status: ListenStatus = { target: null }
+let stopped: Record<string, number> = {}
 export function keepListenIn(f: string) {
   file = f
-  try { status = { target: JSON.parse(fs.readFileSync(f, 'utf8')).target ?? null } } catch { /* none yet */ }
+  try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); status = { target: j.target ?? null }; stopped = j.stopped ?? {} } catch { /* none yet */ }
 }
 
 export const listenStatus = () => status
-export function setTarget(target: string | null) {
+export function setTarget(target: string | null, now = Date.now()) {
+  if (status.target && status.target !== target) stopped[status.target] = now
   status = { ...status, target }
-  if (file) fs.writeFileSync(file, JSON.stringify({ target }))
+  if (file) fs.writeFileSync(file, JSON.stringify({ target, stopped }))
 }
+
+// Stop holds whatever the listener does: a segment goes in only for the session that listens,
+// or for one that stopped when the segment was said before the stop (the listener transcribes
+// a few seconds behind). A listener that posts on after Stop, or to a session of its own choice,
+// gets its segments dropped.
+export const takes = (target: string, t0: number) => target === status.target || t0 <= (stopped[target] ?? 0)
 export function workerSeen(name: string) { status = { ...status, worker: { name, seen: Date.now() } } }
 
 // Clean segments from the listener: text, and times in ms.

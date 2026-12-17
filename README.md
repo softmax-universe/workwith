@@ -243,6 +243,14 @@ writes to you. (How to mark the four kinds of content is Codinger's own prompt, 
 when a session's process starts, so an edit reaches a running session the next time it
 wakes from sleep.
 
+## Listen
+
+With `"listen": true` in the settings, a session can take in what people say in the room:
+**Listen here** above the message box, and **Stop** to end it. The lines show in the timeline
+and go to Claude with your next message. Codinger does not record: a listener of yours does,
+a program on a computer with a microphone. [docs/listener.md](docs/listener.md) says what it
+must do.
+
 ## Where things live
 
 `~/.codinger/` (override with `CODINGER_HOME`): `AGENTS.md`, `sessions.json`, one append-only
