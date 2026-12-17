@@ -730,7 +730,7 @@ function UserTurn({ sid, e }: { sid: string; e: Extract<Event, { t: 'user' }> })
   return (
     <div className="user-wrap" onMouseLeave={() => setConfirm(false)}>
     <div className={`user-turn${e.from ? ` other${e.from === 'mail' ? ' mail' : ''}` : ''}`}>
-      {e.from && e.from !== 'mail' && <div className="from" title={e.from === 'codinger' ? viaCodinger(e, tasks) : undefined}>via {e.from === 'master' ? 'lead' : e.from}</div>}
+      {e.from && e.from !== 'mail' && <div className="from" title={e.from === 'codinger' ? viaCodinger(e, tasks) : e.from === 'listen-auto' ? 'Nobody pressed Send: Listen sends the speech on its own at the tempo set in the listen bar' : undefined}>{e.from === 'listen-auto' ? 'Automatic turn · speech' : `via ${e.from === 'master' ? 'lead' : e.from}`}</div>}
       {/* Who sent it; in a joint turn, each part also names its writer when that differs. */}
       {e.by && <div className="from by">{e.by.name}</div>}
       {e.from !== 'codinger' && !!e.tasks?.length && (

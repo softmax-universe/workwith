@@ -103,6 +103,8 @@ export type SessionMeta = {
   speechTold?: { seq: number; from: string; to: string }[]
   // Ears plugged since this time (ms): the session drops what a listener says was said after it.
   plugged?: number
+  // Automatic turns from speech (shared/listen.ts): every so many minutes or words, whichever first.
+  listenAuto?: { minutes?: number; words?: number }
   // Who wrote in it, by login, when Codinger knows people apart (Person): their name, and when
   // they last sent something. The sidebar shows the sessions you were in, and who else is in one now.
   writers?: Record<string, Writer>

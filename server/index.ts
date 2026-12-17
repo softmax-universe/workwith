@@ -29,7 +29,8 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { keepListenIn, listenStatus, setTarget, hears, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, hears, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
+import { autoTurnDue, cleanAuto } from '../shared/listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -258,7 +259,7 @@ const hooks: Hooks = {
     metaChanged()
     if (event.t === 'assistant') stepped(s, event.blocks.flatMap((b) => b.type === 'tool_use' ? [b.name] : []))
     if (event.t === 'assistant') for (const b of event.blocks) if (b.type === 'tool_use') toolStarted(s.meta.cwd, b.id, b.name, event.ts)
-    if (event.t === 'result') setImmediate(() => { autoSend(s); flushMail(s); taskTurn(s); autopilotTurn(s, event.isError); turnEnded(s); autoTitle(s, metaChanged) })
+    if (event.t === 'result') setImmediate(() => { autoSend(s); flushMail(s); taskTurn(s); autopilotTurn(s, event.isError); listenAutoTurn(s); turnEnded(s); autoTitle(s, metaChanged) })
     // A tool call that finished may have changed a tracked file: record it with this message.
     if (event.t === 'tool_result') {
       const ev = s.getEvents()
@@ -572,6 +573,28 @@ function endAutopilot(s: Session, reason: string) {
   s.markUnread()
   metaChanged()
 }
+
+// ---- automatic turns from speech (meta.listenAuto, shared/listen.ts) ---------
+
+// Claude takes a turn on its own with the speech it has not heard, when the session's tempo says
+// so. Checked when speech comes in, when a turn ends, and every 15 s. Only in a session at rest:
+// not mid-turn, and not while a permission prompt, a question or a critical item waits for the
+// user. The message is the speech alone; what someone is writing in the box stays there.
+function listenAutoTurn(s: Session) {
+  const m = s.meta
+  if (!settings.listen || !m.listenAuto || m.archived || m.dropped) return
+  if (busy(s) || m.status === 'asking' || m.pendingCritical || m.compacting) return
+  const why = autoTurnDue(s.getEvents(), m.listenAuto, Date.now(), m.speechFixes)
+  if (!why) return
+  const heard = speechPart(s.getEvents(), m)
+  if (!heard) return
+  m.speechTold = undefined
+  const p: Part[] = [heard]
+  const h = hiddenFor(s, p)
+  try { s.send(p, { from: 'listen-auto', ...h, hidden: [autoNote(m.listenAuto, why), h.hidden].filter(Boolean).join('\n\n') }) }
+  catch (e) { s.notice(`The automatic turn from speech did not start: ${(e as Error).message}`, 'warn') }
+}
+setInterval(() => { for (const s of sessions.values()) if (s.meta.listenAuto) listenAutoTurn(s) }, 15_000).unref()
 
 // ---- tasks (server/tasks.ts) ------------------------------------------------
 
@@ -1286,6 +1309,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       if (!s) throw new HttpError(404, 'No such session')
       const segs = cleanSegments(body.segments), ok = segs.filter((seg) => hears(s.meta, seg.t0))
       for (const seg of ok) s.speech(seg)
+      listenAutoTurn(s)
       return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, plugged: !!s.meta.plugged })
     }
   }
@@ -1879,6 +1903,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     }
     // Plug the ears of this session (speech from any listener is dropped from now on), or unplug them.
     case 'ears': { s.meta.plugged = body.plugged ? Date.now() : undefined; metaChanged(); return send(res, 200, { ok: true, plugged: !!s.meta.plugged }) }
+    // Automatic turns from speech: { minutes, words }, each 0 or null for off (shared/listen.ts).
+    case 'listen-auto': {
+      try { s.meta.listenAuto = cleanAuto(body) } catch (e) { throw new HttpError(400, (e as Error).message) }
+      metaChanged()
+      listenAutoTurn(s)
+      return send(res, 200, s.meta)
+    }
     // Who is in the room: how many people, and their names.
     case 'room': { s.meta.room = cleanRoom(body); metaChanged(); return send(res, 200, { ok: true }) }
     // Send what was said in the room since Claude last heard, with no message of yours.

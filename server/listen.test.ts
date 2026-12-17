@@ -2,7 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { unheard } from '../shared/listen.ts'
+import { autoTurnDue, cleanAuto, unheard } from '../shared/listen.ts'
 import { cleanRoom, cleanSegments, fixSpeech, hears, namedLines, speechPart } from './listen.ts'
 import type { Event } from '../shared/types.ts'
 
@@ -81,4 +81,36 @@ test('a session with plugged ears takes only what was said before', () => {
   assert.ok(hears({}, 5000), 'open unless plugged, also for a listener that chose the session itself')
   assert.ok(hears({ plugged: 6000 }, 5500), 'said before, posted after')
   assert.ok(!hears({ plugged: 6000 }, 6500))
+})
+
+test('an automatic turn is due at its words or its minutes, and never without new speech', () => {
+  const at = (seq: number, ts: number, text: string): Event => ({ seq, ts, t: 'speech', text, t0: ts, t1: ts + 500 })
+  const ev: Event[] = [user(1, [{ kind: 'text', text: 'hi' }])]
+  ev[0].ts = 0
+  assert.equal(autoTurnDue(ev, { minutes: 1, words: 50 }, 10 * 60_000), null)
+  ev.push(at(2, 30_000, 'one two three'))
+  assert.equal(autoTurnDue(ev, { minutes: 1 }, 60_000), null)
+  // The minutes count from the first line Claude has not heard, not from the last message.
+  assert.equal(autoTurnDue(ev, { minutes: 1 }, 90_000), '1 min')
+  assert.equal(autoTurnDue(ev, { words: 50 }, 90_000), null)
+  ev.push(at(3, 40_000, Array(47).fill('w').join(' ')))
+  assert.equal(autoTurnDue(ev, { words: 50 }, 41_000), '50 words')
+  // A fix of a line counts its words as fixed.
+  assert.equal(autoTurnDue(ev, { words: 50 }, 41_000, { 3: 'short' }), null)
+  assert.equal(autoTurnDue(ev, undefined, 10 * 60_000), null)
+  // Once a message takes the speech, nothing is due until more comes.
+  ev.push({ ...user(4, [speechPart(ev, {})!]), ts: 100_000 })
+  assert.equal(autoTurnDue(ev, { minutes: 1, words: 50 }, 10 * 60_000), null)
+  ev.push(at(5, 200_000, 'more'))
+  assert.equal(autoTurnDue(ev, { minutes: 1 }, 250_000), null)
+  assert.equal(autoTurnDue(ev, { minutes: 1 }, 260_000), '1 min')
+})
+
+test('cleanAuto turns rules off with 0 or blank and refuses one under its floor', () => {
+  assert.deepEqual(cleanAuto({ minutes: '5', words: '' }), { minutes: 5 })
+  assert.deepEqual(cleanAuto({ minutes: 0, words: 300 }), { words: 300 })
+  assert.equal(cleanAuto({ minutes: 0, words: null }), undefined)
+  assert.equal(cleanAuto(null), undefined)
+  assert.throws(() => cleanAuto({ minutes: 0.5 }), /1 to/)
+  assert.throws(() => cleanAuto({ words: 10 }), /50 to/)
 })

@@ -52,3 +52,44 @@ export function speakerOf(e: { seq: number; speaker?: string; cluster?: string }
 
 // The text of a line as you fixed it, else as the listener heard it.
 export const speechText = (e: { seq: number; text: string }, fixes?: Record<string, string>) => fixes?.[e.seq] ?? e.text
+
+// Automatic turns (meta.listenAuto): Claude takes a turn on its own with the speech it has not
+// heard, every so many minutes or words of it, whichever comes first. No speech, no turn.
+export type ListenAuto = { minutes?: number; words?: number }
+export const AUTO_MIN_MINUTES = 1, AUTO_MIN_WORDS = 50
+export const AUTO_MAX_MINUTES = 240, AUTO_MAX_WORDS = 100_000
+
+export const wordsOf = (segs: Speech[], fixes?: Record<string, string>) =>
+  segs.reduce((n, s) => n + (speechText(s, fixes).match(/\S+/g)?.length ?? 0), 0)
+
+// The tempo as a person sets it: each rule on its own; 0, '' or null turns a rule off. Throws on
+// a rule under its floor or over its top. Undefined: both rules off.
+export function cleanAuto(raw: { minutes?: unknown; words?: unknown } | null | undefined): ListenAuto | undefined {
+  const rule = (v: unknown, min: number, max: number, unit: string) => {
+    if (v == null || v === '' || v === 0 || v === '0') return undefined
+    const n = Number(v)
+    if (!Number.isFinite(n) || n < min || n > max) throw new Error(`Every ${min} to ${max} ${unit}`)
+    return unit === 'minutes' ? Math.round(n * 10) / 10 : Math.round(n)
+  }
+  const minutes = rule(raw?.minutes, AUTO_MIN_MINUTES, AUTO_MAX_MINUTES, 'minutes')
+  const words = rule(raw?.words, AUTO_MIN_WORDS, AUTO_MAX_WORDS, 'words')
+  return minutes || words ? { ...(minutes ? { minutes } : {}), ...(words ? { words } : {}) } : undefined
+}
+
+// Why an automatic turn is due now, or null. The minutes count from when speech began to gather
+// since Claude last took a turn (the later of its last message and the first line it has not heard).
+export function autoTurnDue(events: Event[], auto: ListenAuto | undefined, now: number, fixes?: Record<string, string>): string | null {
+  if (!auto?.minutes && !auto?.words) return null
+  const segs = unheard(events)
+  if (!segs.length) return null
+  if (auto.words) { const w = wordsOf(segs, fixes); if (w >= auto.words) return `${w} words` }
+  if (auto.minutes) {
+    let last = 0
+    for (let i = events.length - 1; i >= 0; i--) if (events[i].t === 'user') { last = events[i].ts; break }
+    const since = Math.max(last, segs[0].ts)
+    if (now - since >= auto.minutes * 60_000) return `${auto.minutes} min`
+  }
+  return null
+}
+
+export const autoLabel = (a: ListenAuto) => [a.minutes && `${a.minutes} min`, a.words && `${a.words} words`].filter(Boolean).join(' or ')

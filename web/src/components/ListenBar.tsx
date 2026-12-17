@@ -1,10 +1,11 @@
 // Listen (server/listen.ts): above the composer of a session, when the listen setting is on.
 // Listen here points the listener at this session; what it hears shows in the timeline, and
-// goes to Claude with your next message, or now with Send.
+// goes to Claude with your next message, or now with Send. Auto: Claude takes a turn with it on
+// its own, at a tempo of minutes or words (meta.listenAuto, shared/listen.ts).
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type KeyboardEvent } from 'react'
 import { api, localId, machineOf, useStore } from '../store.ts'
-import { speakerOf, speechText, unheard, voiceNumbers } from '../../../shared/listen.ts'
+import { AUTO_MAX_MINUTES, AUTO_MAX_WORDS, AUTO_MIN_MINUTES, AUTO_MIN_WORDS, autoLabel, speakerOf, speechText, unheard, voiceNumbers, type ListenAuto } from '../../../shared/listen.ts'
 import type { Event, SessionMeta } from '../../../shared/types.ts'
 import { MicIcon } from './Icons.tsx'
 
@@ -42,8 +43,9 @@ export function ListenBar({ m }: { m: SessionMeta }) {
       {!here && other && <span className="muted">The listener now listens in “{other.title}”.</span>}
       {!here && !alive && !spoken && <span className="muted">No listener runs. Start one on the computer in the room: <a href="https://github.com/softmax-universe/workwith/blob/main/docs/listener.md" target="_blank" rel="noreferrer">how to build a listener</a>.</span>}
       {!here && plugged && <span className="muted">Ears plugged: this session takes no speech.</span>}
-      {waiting > 0 && <span className="muted">{waiting} {waiting === 1 ? 'line goes' : 'lines go'} to Claude with your next message</span>}
+      {waiting > 0 && <span className="muted">{waiting} {waiting === 1 ? 'line goes' : 'lines go'} to Claude with your next message{m.listenAuto ? ', or on its own' : ''}</span>}
       {waiting > 0 && <button className="link" onClick={() => void api(`/api/sessions/${m.id}/speech`, 'POST', {})}>Send now</button>}
+      {(here || spoken || m.listenAuto) && <AutoTurns m={m} />}
       {here && (room
         ? <RoomEdit m={m} onDone={() => setRoom(false)} />
         : <button className={`link${loose >= LOOSE ? ' listen-loose' : ''}`} title="How many people are in the room, and who" onClick={() => setRoom(true)}>{loose >= LOOSE ? `${loose} voices with no name. Who is here?` : roomLabel(m)}</button>)}
@@ -135,4 +137,59 @@ const roomLabel = (m: SessionMeta) => {
   if (!r?.count && !r?.names?.length) return 'Who is here?'
   const n = r.count ?? r.names!.length
   return `${n} ${n === 1 ? 'person' : 'people'}${r.names?.length ? `: ${r.names.join(', ')}` : ''}`
+}
+
+// Auto, next to Send now: Claude takes a turn on its own with the speech it has not heard, every
+// so many minutes or words, whichever comes first. A few tempos, or your own.
+const TEMPOS: ListenAuto[] = [{ minutes: 2 }, { minutes: 5 }, { minutes: 10 }, { words: 200 }, { words: 500 }, { minutes: 5, words: 500 }]
+const DEFAULT_TEMPO: ListenAuto = { minutes: 5, words: 500 }
+const LAST_TEMPO = 'listen-auto-tempo'
+const same = (a?: ListenAuto, b?: ListenAuto) => (a?.minutes ?? 0) === (b?.minutes ?? 0) && (a?.words ?? 0) === (b?.words ?? 0)
+
+function AutoTurns({ m }: { m: SessionMeta }) {
+  const [custom, setCustom] = useState(false)
+  const [err, setErr] = useState('')
+  const set = async (a: ListenAuto | null) => {
+    setErr('')
+    try {
+      await api(`/api/sessions/${m.id}/listen-auto`, 'POST', a ?? { minutes: 0, words: 0 })
+      if (a) localStorage.setItem(LAST_TEMPO, JSON.stringify(a))
+      return true
+    } catch (e) { setErr((e as Error).message); return false }
+  }
+  const last = (): ListenAuto => { try { return JSON.parse(localStorage.getItem(LAST_TEMPO) ?? '') } catch { return DEFAULT_TEMPO } }
+  const on = !!m.listenAuto
+  const preset = on && TEMPOS.findIndex((t) => same(t, m.listenAuto))
+  return (
+    <span className="listen-auto">
+      <button className={`link${on ? ' on' : ''}`} aria-pressed={on}
+        title={on ? 'Claude takes a turn on its own with the speech, at this tempo. Click to stop.' : 'Claude takes a turn on its own with the speech, every so many minutes or words, with no Send'}
+        onClick={() => { setCustom(false); void set(on ? null : last()) }}>Auto{on ? ':' : ''}</button>
+      {on && !custom && (
+        <select value={preset === false || preset < 0 ? 'mine' : String(preset)} title="How often Claude takes a turn on its own, whichever comes first"
+          onChange={(e) => { if (e.target.value === 'custom') setCustom(true); else if (e.target.value !== 'mine') void set(TEMPOS[Number(e.target.value)]) }}>
+          {TEMPOS.map((t, i) => <option key={i} value={i}>every {autoLabel(t)}</option>)}
+          {preset === -1 && <option value="mine">every {autoLabel(m.listenAuto!)}</option>}
+          <option value="custom">Custom…</option>
+        </select>
+      )}
+      {on && custom && <AutoCustom a={m.listenAuto!} onSave={async (a) => { if (await set(a)) setCustom(false) }} onDone={() => setCustom(false)} />}
+      {err && <span className="listen-auto-err">{err}</span>}
+    </span>
+  )
+}
+
+function AutoCustom({ a, onSave, onDone }: { a: ListenAuto; onSave: (a: ListenAuto) => void; onDone: () => void }) {
+  const [minutes, setMinutes] = useState(a.minutes ? String(a.minutes) : '')
+  const [words, setWords] = useState(a.words ? String(a.words) : '')
+  const save = () => { if (minutes || words) onSave({ minutes: Number(minutes) || 0, words: Number(words) || 0 }) }
+  const key = (e: KeyboardEvent) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') onDone() }
+  return (
+    <span className="listen-room">
+      <label>every <input type="number" min={AUTO_MIN_MINUTES} max={AUTO_MAX_MINUTES} step="any" value={minutes} placeholder="–" onChange={(e) => setMinutes(e.target.value)} onKeyDown={key} /> min</label>
+      <label>or <input type="number" min={AUTO_MIN_WORDS} max={AUTO_MAX_WORDS} step={10} value={words} placeholder="–" onChange={(e) => setWords(e.target.value)} onKeyDown={key} /> words</label>
+      <button className="link" onClick={save}>Save</button>
+      <button className="link" onClick={onDone}>Cancel</button>
+    </span>
+  )
 }

@@ -62,8 +62,8 @@ export function draftStatus(sid: string, key: string, critical = false): ItemSta
 }
 
 export function trackItems(sid: string, events: Event[], fold: ItemFold): TrackedItem[] {
-  // Autopilot's "go on" and messages from other sessions leave the questions before them open, for you to answer later.
-  const lastUser = events.findLastIndex((e) => e.t === 'user' && e.from !== 'autopilot' && e.from !== 'mail')
+  // Autopilot's "go on", automatic turns from speech and messages from other sessions leave the questions before them open, for you to answer later.
+  const lastUser = events.findLastIndex((e) => e.t === 'user' && e.from !== 'autopilot' && e.from !== 'mail' && e.from !== 'listen-auto')
   const cleared = clearedAt(events)
   const out: TrackedItem[] = []
   events.forEach((e, idx) => {

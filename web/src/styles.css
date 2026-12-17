@@ -1885,6 +1885,11 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .listen-bar .link, .listen-dot { display: inline-flex; align-items: center; gap: 5px; }
 .listen-bar.on .listen-dot { color: var(--bad); }
 .listen-bar .listen-loose { color: var(--warn); font-weight: 600; }
+.listen-auto { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.listen-auto .link.on { font-weight: 600; }
+.listen-auto select { padding: 1px 4px; font-size: inherit; }
+.listen-auto .listen-room input[type=number] { width: 5em; }
+.listen-auto-err { color: var(--bad); }
 .listen-bar.on .listen-dot .icon { animation: listen-pulse 1.6s ease-in-out infinite; }
 @keyframes listen-pulse { 50% { opacity: .35; } }
 .speech-line { font-size: calc(13px * var(--fs, 1)); color: var(--muted); margin: 2px 0; padding-left: 10px; border-left: 2px solid var(--line); }

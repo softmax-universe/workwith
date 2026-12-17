@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
-import { speakerOf, speechText, unheard, voiceNumbers, type SpeechPart } from '../shared/listen.ts'
+import { autoLabel, speakerOf, speechText, unheard, voiceNumbers, type ListenAuto, type SpeechPart } from '../shared/listen.ts'
 
 // The session that listens survives a restart of Codinger (a listener in the room goes on):
 // index.ts names the file it is kept in.
@@ -89,4 +89,9 @@ export function namedLines(m: SessionMeta | undefined, events: Event[]): { t0: n
   const who = m?.speechWho
   if (!who) return []
   return events.flatMap((e) => e.t === 'speech' && who[e.seq] ? [{ t0: e.t0, name: who[e.seq] }] : [])
+}
+
+// What Claude hears with an automatic turn (meta.listenAuto), below the speech; not in the transcript.
+export function autoNote(a: ListenAuto, why: string): string {
+  return `[Codinger] This is an automatic turn, not a message from the user: nobody pressed Send. The user set this session to send you the room's speech on its own every ${autoLabel(a)}, whichever comes first (this time: ${why}). Reply briefly if something in the speech calls for you, such as a question to you or something you were asked to watch for. If nothing does, reply with one short line or nothing at all; do not sum up the speech.`
 }
