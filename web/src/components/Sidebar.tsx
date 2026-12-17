@@ -210,6 +210,20 @@ export function Sidebar({ width }: { width: number }) {
       .then((meta) => { const id = globalId(LOCAL, meta.id); setComposer(id, { text: '' }); select(id) })
       .catch(() => { state.error = null; setNewIn(n) })
   }
+  const openNew = () => newSession({ cwd: '', machine: tab === 'local' ? LOCAL : others[0]?.name })
+  // ⌘⌥N (Ctrl+Alt+N off a Mac) does what the New session button does; the browser keeps ⌘N and ⌘T.
+  // By e.code: with ⌥ a Mac gives a dead key for N.
+  const hotNew = useRef(openNew)
+  hotNew.current = openNew
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyN' || !(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey || e.repeat) return
+      e.preventDefault()
+      if (!document.querySelector('.modal-back')) hotNew.current()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [])
   const tree = (machine: string) => <MachineTree machine={machine} onNew={(cwd, group) => newSession({ cwd, machine, group: group || undefined })} onMenu={openMenu} />
   return (
     <aside className="sidebar" style={{ width }}>
@@ -220,7 +234,7 @@ export function Sidebar({ width }: { width: number }) {
       </div>}
       <HereNow />
       <div className="side-actions">
-        <button className="primary" onClick={() => newSession({ cwd: '', machine: tab === 'local' ? LOCAL : others[0]?.name })}>+ New session</button>
+        <button className="primary" data-tip="New session (⌘⌥N)" onClick={openNew}>+ New session</button>
         <button onClick={() => setHistory(true)} title={`Continue any Claude Code conversation on ${st.web ? currentMachine() : 'this machine'}, including terminal ones`}>Resume…</button>
         {/* Opens the palette (Palette.tsx), as ⌘K does: the way in on a phone. */}
         <button className="icon-btn side-search" aria-label="Search" data-tip="Search (⌘K)" onClick={() => window.dispatchEvent(new Event('codinger:palette'))}><SearchIcon size={16} /></button>
