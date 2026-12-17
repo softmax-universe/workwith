@@ -12,6 +12,7 @@ import os from 'node:os'
 import { formatAnswer, formatArtifactNote, formatNote } from '../shared/asks.ts'
 import { formatChecks, formatDismissed, formatDone, itemsOf, taskDone } from '../shared/blocks.ts'
 import { formatReview } from '../shared/review.ts'
+import { carriedCritical } from '../shared/inbox.ts'
 import { formatMail } from '../shared/mail.ts'
 import { flagArgs } from '../shared/flags.ts'
 import { mediaTypeOf, splitImages, withoutImages } from '../shared/images.ts'
@@ -399,13 +400,13 @@ export class Session {
     this.write({ type: 'user', uuid, message: { role: 'user', content } })
     this.outstanding++
     this.meta.unread = false
-    this.meta.pendingAsks = 0
-    this.meta.pendingCritical = 0
     this.meta.pendingReviews = 0
     this.meta.taskDone = false
     this.meta.error = null
     this.wrote(parts, by, Date.now())
     this.record('user', { parts, uuid, csid: this.meta.claudeSessionId, ...(from ? { from } : {}), ...(by ? { by } : {}), ...(tasks?.length ? { tasks } : {}), ...(late ? { late: late.ms } : {}) })
+    // An item marked critical that this message did not answer stays open.
+    this.meta.pendingAsks = this.meta.pendingCritical = carriedCritical(this.getEvents()).length
     if (late) this.notice(lateNotice(late))
     this.refresh()
   }
@@ -751,9 +752,10 @@ export class Session {
   }
 
   // Questions and items to consider in Claude's text since the user last spoke, and whether it said the task is done.
+  // The items marked critical that earlier turns left open count too.
   private openAsks(): { pendingAsks: number; pendingCritical: number; pendingReviews: number; taskDone: boolean } {
     const ev = this.getEvents()
-    let n = 0, critical = 0, reviews = 0, done = false
+    let n = carriedCritical(ev).length, critical = n, reviews = 0, done = false
     for (let i = ev.length - 1; i >= 0; i--) {
       const e = ev[i]
       if (e.t === 'user') break

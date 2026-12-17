@@ -4,6 +4,7 @@
 import { useMemo } from 'react'
 import type { Event, Part } from '../../shared/types.ts'
 import { itemsOf, type Item } from '../../shared/blocks.ts'
+import { clearedAt, hasWords } from '../../shared/inbox.ts'
 import { draftsOf, hasContent, inboxOf, othersLive, state, useStore } from './store.ts'
 import { reviewDone } from './review.ts'
 
@@ -17,7 +18,8 @@ export type ItemStatus =
   | 'completed'   // marked done and sent
   | 'skipped'     // an earlier turn moved on without it
 
-export type TrackedItem = Item & { key: string; msg: string; status: ItemStatus; reply?: Part }
+// carried: from before your last message. Only an item marked critical stays open then.
+export type TrackedItem = Item & { key: string; msg: string; status: ItemStatus; reply?: Part; carried?: boolean }
 
 export type ItemFold = { replies: Map<string, Part>; dismissed: Set<string>; done: Set<string> }
 
@@ -48,7 +50,7 @@ export function draftStatus(sid: string, key: string, critical = false): ItemSta
     // A review is drafted when you decided on it or on each of its files (review.ts).
     if (d.kind === 'verdict' && d.group === key && reviewDone(sid, key)) return 'drafted'
     if (d.kind === 'answer' && d.askKey === key && hasContent(d)) return 'drafted'
-    if (d.kind === 'note' && d.itemKey === key && hasContent(d) && (!critical || (!d.reaction && /[\p{L}\p{N}]/u.test(d.text)))) return 'drafted'
+    if (d.kind === 'note' && d.itemKey === key && hasContent(d) && (!critical || (!d.reaction && hasWords(d.text)))) return 'drafted'
   }
   // So does an answer someone else at the desk is writing now.
   for (const l of othersLive(state.sessions.find((x) => x.id === sid))) for (const p of l.parts) {
@@ -62,6 +64,7 @@ export function draftStatus(sid: string, key: string, critical = false): ItemSta
 export function trackItems(sid: string, events: Event[], fold: ItemFold): TrackedItem[] {
   // Autopilot's "go on" and messages from other sessions leave the questions before them open, for you to answer later.
   const lastUser = events.findLastIndex((e) => e.t === 'user' && e.from !== 'autopilot' && e.from !== 'mail')
+  const cleared = clearedAt(events)
   const out: TrackedItem[] = []
   events.forEach((e, idx) => {
     if (e.t !== 'assistant' || e.synthetic) return
@@ -70,15 +73,19 @@ export function trackItems(sid: string, events: Event[], fold: ItemFold): Tracke
       const msg = `${e.seq}.${i}`
       for (const it of itemsOf(b.text)) {
         const key = `${msg}:${it.id}`
-        const reply = fold.replies.get(key)
         const critical = it.kind === 'consider' && it.critical
+        // A reaction alone is no reply to an item marked critical.
+        const said = fold.replies.get(key)
+        const reply = critical && said?.kind === 'note' && !hasWords(said.text) ? undefined : said
+        // An item marked critical stays open past your later messages, until you comment on it (or /clear).
+        const stays = critical && idx > cleared
         const status: ItemStatus = fold.done.has(key) ? 'completed'
           : reply ? 'answered'
           // A reply drafted after the dismissal went shows as one.
           : fold.dismissed.has(key) ? draftStatus(sid, key, critical) ?? 'dismissed'
-          : idx < lastUser ? 'skipped'
+          : idx < lastUser && !stays ? 'skipped'
           : draftStatus(sid, key, critical) ?? 'open'
-        out.push({ ...it, key, msg, status, reply })
+        out.push({ ...it, key, msg, status, reply, ...(idx < lastUser ? { carried: true } : {}) })
       }
     })
   })

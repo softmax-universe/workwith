@@ -48,7 +48,7 @@ import { ESTIMATE_TOOLS, backfillActive, estimateTools, estimatesPrompt, estimat
 import { answered, askTools, asksReply, cancelAsk, forgetAsks, startAsks } from './asks.ts'
 import { forgetIcon, setIcon } from './icons.ts'
 import { fileIssue, issuesOf, startLoop } from './loop.ts'
-import { MAIL_TOOLS, flushMail, mailTools, release, startMail, stepped, takeMail, turnEnded, userWrote } from './mail.ts'
+import { MAIL_TOOLS, flushMail, mailTools, release, startMail, stepped, turnEnded, userWrote } from './mail.ts'
 import { AUTOPILOT_MODES, amount, nudge, startAutopilot, usedOf, verdict } from './autopilot.ts'
 import { blame, initFileHistory, moveHistory, noteEdit, record as recordVersion, versions } from './filehistory.ts'
 import { claim, refresh, toolEnded, toolStarted, whoChanged } from './changes.ts'
@@ -506,6 +506,9 @@ function hiddenFor(s: Session, parts: Part[]): { hidden?: string; tasks?: string
     delete s.meta.movedFrom
     metaChanged()
   }
+  // An item marked critical that this message does not answer stays open for the user: Claude hears so.
+  const open = criticalUnanswered(s.getEvents(), parts)
+  if (open.length) out.push(`[Codinger] ${open.length === 1 ? 'Your item marked critical is' : 'Your items marked critical are'} still open, with no comment from the user: ${open.map((i) => `"${i.label.slice(0, 120)}"`).join(', ')}. This message came without one. The user still sees ${open.length === 1 ? 'it' : 'them'} in red until they comment.`)
   // Tasks that ended since it last heard; the message keeps their ids, to show them.
   const ended = tasksEnded(s)
   out.push(...ended.map(endText))
@@ -668,8 +671,6 @@ function holdReasons(s: Session, now = false, approved = false): string[] {
   const left = cacheLeft(s.meta, Date.now(), knownTtl(metas()))
   const why: string[] = []
   if (guard && left != null && left <= 0 && s.meta.context.used >= guard) why.push('its prompt cache has expired, so a send would write its whole context to the cache again; that is the user\'s call')
-  // Not even send_now: nothing goes in before the user's next message there.
-  if (s.meta.pendingCritical) why.push('Claude left an item marked critical for the user, so nothing goes in before the user\'s next message there')
   if (now) return why
   if (!settings.leadAutoSend && !approved) why.push('auto-send is off')
   if (s.meta.status === 'working' || s.meta.status === 'permission') why.push('it is mid-turn (the drafts go when the turn ends, if nothing else holds them)')
@@ -695,10 +696,8 @@ type Draft = Omit<InboxItem, 'id' | 'from' | 'ts'>
 
 function deliver(s: Session, drafts: Draft[], opts: { now?: boolean; urgent?: boolean } = {}): string {
   const id = s.meta.id
-  // An item marked critical holds everything, urgent or not, for the user's next message.
-  const critical = !!s.meta.pendingCritical
   // Urgent: stop the worker and send just this message. The rest wait as usual.
-  if (opts.urgent && !critical) {
+  if (opts.urgent) {
     const text = drafts.filter((d) => !d.kind || d.kind === 'text').map((d) => d.text.trim()).filter(Boolean).join('\n\n')
     if (!text) throw new Error('An urgent send needs a message')
     if (s.meta.status === 'working' || s.meta.status === 'permission') s.interrupt()
@@ -714,8 +713,8 @@ function deliver(s: Session, drafts: Draft[], opts: { now?: boolean; urgent?: bo
   const why = holdReasons(s, opts.now)
   if (!why.length) { flushInbox(s); return `${opts.urgent ? 'Sent the urgent message; then sent' : 'Sent'} the drafts to ${id}.` }
   const n = s.meta.inbox.length
-  const ask = !opts.now && !critical && why.some((w) => w.startsWith('Claude left')) && !why[0].startsWith('its prompt cache')
-  return `${critical && (opts.urgent || opts.now) ? `Not sent now: ${id} has an item marked critical open for the user. The only delivery there is with the user's next message. ` : ''}Held in ${id}'s reply tray (${n} draft${n === 1 ? '' : 's'} there now); they go with the user's next message there. Held because: ${why.join('; ')}.`
+  const ask = !opts.now && why.some((w) => w.startsWith('Claude left')) && !why[0].startsWith('its prompt cache')
+  return `Held in ${id}'s reply tray (${n} draft${n === 1 ? '' : 's'} there now); they go with the user's next message there. Held because: ${why.join('; ')}.`
     + (ask ? ' If this should go now anyway, ask the user; with their yes, call again with send_now.' : '')
 }
 
@@ -1038,7 +1037,7 @@ const tools: Tool[] = [
             },
           },
         },
-        send_now: { type: 'boolean', description: 'Send now, past open questions, a reply the user is writing, or auto-send being off. Only with the user\'s yes, asked in this conversation. Not past an item marked critical: nothing goes in before the user\'s next message there.' },
+        send_now: { type: 'boolean', description: 'Send now, past open questions, a reply the user is writing, or auto-send being off. Only with the user\'s yes, asked in this conversation.' },
         urgent: { type: 'boolean', description: 'Stop the worker\'s turn and send `message` at once. Very rare: only to prevent harm the user would not want to wait on, such as a commit or a deletion about to go wrong.' },
       },
     },
@@ -1806,9 +1805,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     case 'send': {
       const me = personOf(req)
       const own = sign(Array.isArray(body.parts) ? body.parts : [], me)
-      // An item marked critical needs a comment with text, or Done, before anything goes (a page with old code may not check).
-      const missing = criticalUnanswered(s.getEvents(), own)
-      if (missing.length) throw new HttpError(409, `Comment on the critical item first: "${missing[0].label.slice(0, 80)}"`)
       // What others held for a joint turn goes first, then what the others are writing now
       // (live), then this person's own replies. A slash command must be the whole message,
       // so the others' replies wait for the next one.
@@ -1821,8 +1817,6 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       const same = new Set(own.map((x) => JSON.stringify(x)))
       const along = live.filter((l) => l.id !== me?.login || l.client !== client).flatMap((l) => l.id === me?.login ? l.parts.filter((x) => !same.has(JSON.stringify(x))) : l.parts)
       let p: Part[] = [...held.flatMap((h) => h.parts), ...along, ...own]
-      // Messages from other sessions that waited on it go in with this one.
-      if (s.meta.pendingCritical) p = [...p, ...takeMail(s)]
       // What was said in the room since Claude last heard goes first, so the message can refer to it.
       const heard = command ? null : speechPart(s.getEvents(), s.meta)
       if (heard) { p = [heard, ...p]; s.meta.speechTold = undefined }

@@ -570,8 +570,10 @@ export function Composer({ m, attachRef }: { m: SessionMeta; attachRef?: React.R
   // A question someone else at the desk is answering (or set aside) is not open.
   const theirs = new Set(othersLive(m).flatMap((l) => l.parts.flatMap((p) =>
     p.kind === 'answer' ? [p.askKey] : p.kind === 'note' && p.itemKey ? [p.itemKey] : p.kind === 'dismiss' || p.kind === 'done' ? p.items.map((x) => x.key) : [])))
-  const open = useItems(m.id).filter((i) => i.status === 'open' && !theirs.has(i.key))
-  // An item marked critical has to get a comment with text (or Done) before anything goes, a slash command too.
+  // An item marked critical that an earlier message went past stays open, but does not warn again.
+  const open = useItems(m.id).filter((i) => i.status === 'open' && !i.carried && !theirs.has(i.key))
+    .sort((a, b) => +(b.kind === 'consider' && b.critical) - +(a.kind === 'consider' && a.critical))
+  // "Send anyway" sets the rest aside, but not an item marked critical: that one stays open until you comment on it.
   const critical = open.filter((i) => i.kind === 'consider' && i.critical)
   const [warned, setWarned] = useState(false)
   useEffect(() => { if (!open.length) setWarned(false) }, [open.length])
@@ -589,7 +591,6 @@ export function Composer({ m, attachRef }: { m: SessionMeta; attachRef?: React.R
   const costly = cache.blocked && (!isCommand || /^\/compact\b/.test(c.text.trim()))
   const [nudge, setNudge] = useState(0)
   const send = async (force = false) => {
-    if (critical.length) { revealItem(critical[0].key); return }
     if (!n || sending) return
     if (costly && !force) { setNudge((x) => x + 1); return }
     if (!isCommand && open.length && !warned) { setWarned(true); revealItem(open[0].key); return }
@@ -599,7 +600,7 @@ export function Composer({ m, attachRef }: { m: SessionMeta; attachRef?: React.R
         // A slash command has to be the whole message; queued replies wait for the next one.
         await api(`/api/sessions/${m.id}/send`, 'POST', { parts: [{ kind: 'text', text: c.text.trim() }] })
         setComposer(m.id, { text: '' })
-      } else await sendQueued(m.id, open.map((i) => ({ key: i.key, label: i.label })))
+      } else await sendQueued(m.id, open.filter((i) => !critical.includes(i)).map((i) => ({ key: i.key, label: i.label })))
     } finally { setSending(false) }
   }
   // Cmd+Enter in a reply box (a comment, an answer) sends as this Send button does.
@@ -662,9 +663,9 @@ export function Composer({ m, attachRef }: { m: SessionMeta; attachRef?: React.R
           attachRef={attachRef}
         />
         {busy && <button className="stop danger" aria-label="Stop" onClick={() => void api(`/api/sessions/${m.id}/interrupt`)}><StopIcon size={12} /><span className="not-phone not-narrow">Stop</span></button>}
-        <button className={`primary send${critical.length ? ' critical' : ''}`} disabled={(!n && !critical.length) || sending} onClick={() => send()} title={costly ? 'Prompt cache expired: use Send anyway above' : undefined}>
+        <button className={`primary send${critical.length ? ' critical' : ''}`} disabled={!n || sending} onClick={() => send()} title={costly ? 'Prompt cache expired: use Send anyway above' : undefined}>
           {/* In a narrow main area, plain Send is a paper airplane (styles.css, @container main). */}
-          {sending ? 'Sending…' : critical.length ? resolve(critical.length) : isCommand ? 'Run' : open.length && n ? (warned ? 'Send anyway' : resolve(open.length)) : <><SendIcon className="send-icon" size={15} /><span className="not-narrow">Send</span>{n > 1 && <span>{n}</span>}</>}
+          {sending ? 'Sending…' : isCommand ? 'Run' : open.length && n ? (warned ? 'Send anyway' : resolve(open.length)) : <><SendIcon className="send-icon" size={15} /><span className="not-narrow">Send</span>{n > 1 && <span>{n}</span>}</>}
         </button>
       </div>
     </div>

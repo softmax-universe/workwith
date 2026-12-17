@@ -48,9 +48,9 @@ tag on its own line; markdown works inside. Plain text outside the tags is fine 
    and can say what went wrong. Items with a \`<run>\` command get it anyway.
    Write \`<consider title="..." critical>\` only when the user could lose something real if they
    miss the item: data, money, a security risk, a break in production, or a step that cannot
-   be undone. The UI shows it in red, at the top. It stops the session: the user must comment
-   on it before they can send, and no other session, task or autopilot can start a turn until
-   then. Most messages have none, and a message has one at most. A hard trade-off or an
+   be undone. The UI shows it in red, at the top, and keeps it open until the user comments
+   on it. Messages still reach you before that, each with a note that the item is still open;
+   autopilot stops at it. Most messages have none, and a message has one at most. A hard trade-off or an
    important question is still a plain item.
 4. \`<ask id="...">\`: a question for the user. Put the question first, on one line that makes
    sense alone: the push notification shows it. Then put one "- " line for each suggested

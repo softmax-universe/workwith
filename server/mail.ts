@@ -114,15 +114,14 @@ function sent(to: Session, m: Mail): string {
     m.reopens ? `Held for the user's OK as \`${m.id}\`: ${t} is archived. The user sees your message in your session and says yes or no. Do not send it again, and do not wait for the answer: go on with other work. After a yes, ${t} leaves the archive with its whole context and gets the message, and you hear from it as usual. After a no, you get a message that says so.`
     : m.held ? `Held for the user's OK as \`${m.id}\`: ${t} got ${MAX_RUN} messages in a row from you, and the user wrote in neither session since. Ask the user to press Send on it in ${t}.`
     : m.step ? `Sent to ${t} as \`${m.id}\`. It goes in at your next tool call, or when your turn ends: then it also tells ${t} that you are idle.`
-    : to.meta.pendingCritical && to.meta.mail?.some((x) => x.id === m.id) ? `Waiting as \`${m.id}\`: ${t} has an item marked critical open for the user. Nothing goes in before the user's next message there; yours goes in with it. This is the only delivery there is until then.`
     : to.meta.mail?.some((x) => x.id === m.id) ? `Queued as \`${m.id}\`: ${t} is in the middle of a turn, and gets it when the turn ends.`
     : `Delivered to ${t} as \`${m.id}\`.`)
 }
 
 // Send the messages waiting for a session, in one turn, if it is between turns.
-// An item marked critical holds them for the user's next message there (takeMail).
+// An item marked critical for the user does not hold them: it stays open.
 export function flushMail(s: Session) {
-  if (busy(s.meta) || s.meta.archived || s.meta.pendingCritical) return
+  if (busy(s.meta) || s.meta.archived) return
   const parts = takeMail(s)
   if (parts.length) s.send(parts, { from: 'mail', ...ctx.hidden(s, parts) })
 }
@@ -258,7 +257,7 @@ export function mailTools(id: string): Tool[] {
     },
     {
       name: 'send_message',
-      description: 'Send a message to another session. It goes in at once if the session is between turns, or when its turn ends. A session with an item marked critical for the user takes nothing before the user\'s next message there: yours goes in with it. Any session takes your messages, unless it closed its inbox with set_inbox (see list_sessions); your parent and your children always do. A message to your archived child waits for the user\'s OK: after a yes it takes the child out of the archive, and after a no you hear that it did not go. To answer a message you got, use reply.',
+      description: 'Send a message to another session. It goes in at once if the session is between turns, or when its turn ends. Any session takes your messages, unless it closed its inbox with set_inbox (see list_sessions); your parent and your children always do. A message to your archived child waits for the user\'s OK: after a yes it takes the child out of the archive, and after a no you hear that it did not go. To answer a message you got, use reply.',
       inputSchema: { type: 'object', required: ['to', 'message'], properties: { to: { type: 'string', description: 'The session id' }, message: { type: 'string' } } },
       run: ({ to, message }) => {
         const m = me().meta, s = session(to)
