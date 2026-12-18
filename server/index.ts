@@ -578,16 +578,25 @@ function endAutopilot(s: Session, reason: string) {
 
 // Claude takes a turn on its own with the speech it has not heard, when the session's tempo says
 // so. Checked when speech comes in, when a turn ends, and every 15 s. Only in a session at rest:
-// not mid-turn, and not while a permission prompt, a question or a critical item waits for the
-// user. The message is the speech alone; what someone is writing in the box stays there.
+// not mid-turn, and not while a permission prompt or a critical item waits for the user. A
+// question Claude left does not hold it (a long meeting would stall quietly), and stays open. The
+// message is the speech alone; what someone is writing in the box stays there. With the prompt
+// cache expired (speech after hours of none: more likely a listener left on than a meeting), it
+// holds and says so once, until a message of the user's warms the cache again.
+const autoHeld = new Set<string>()
 function listenAutoTurn(s: Session) {
   const m = s.meta
   if (!settings.listen || !m.listenAuto || m.archived || m.dropped) return
-  if (busy(s) || m.status === 'asking' || m.pendingCritical || m.compacting) return
+  if (busy(s) || m.pendingCritical || m.compacting) return
   const why = autoTurnDue(s.getEvents(), m.listenAuto, Date.now(), m.speechFixes)
   if (!why) return
   const heard = speechPart(s.getEvents(), m)
   if (!heard) return
+  if (holdReasons(s, true).length) {
+    if (!autoHeld.has(m.id)) { autoHeld.add(m.id); s.notice('Auto took no turn with the speech: the prompt cache of this session has expired, so a turn now would write its whole context again. The speech goes with your next message, or with Send now; Auto goes on after that.') }
+    return
+  }
+  autoHeld.delete(m.id)
   m.speechTold = undefined
   const p: Part[] = [heard]
   const h = hiddenFor(s, p)
