@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { keepListenIn, listenStatus, setTarget, hears, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, hears, workerSeen, sentTo, knocked, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
 import { autoTurnDue, cleanAuto } from '../shared/listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
@@ -1284,13 +1284,21 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   // Listen (server/listen.ts): the listener asks which session listens, and posts what it heard.
   if (a === 'listen') {
-    if (!settings.listen) throw new HttpError(404, 'Listen is off: turn it on with "listen": true in settings')
+    const from = typeof req.headers['x-listen-worker'] === 'string' ? (req.headers['x-listen-worker'] as string).slice(0, 80) : ''
+    // Off: the listener hears so in a way it can tell from a missing session (listen: 'off'), and
+    // the page shows that a listener tries to reach the desk (at most one broadcast in 5 s).
+    if (!settings.listen) {
+      const before = listenStatus().knock
+      knocked(from)
+      if (!before || Date.now() - before.seen > 5000) broadcastListen()
+      return send(res, 404, { error: 'Listen is off on this desk: turn it on with "listen": true in its settings, or in a session of the desk while this listener runs', listen: 'off' })
+    }
     if (method === 'GET' && !id) {
-      const worker = req.headers['x-listen-worker']
-      if (typeof worker === 'string' && worker) { workerSeen(worker.slice(0, 80)); broadcastListen() }
+      if (from) { workerSeen(from); broadcastListen() }
       // The listener also gets the names you gave its voices, and who is in the room.
       const t = listenStatus().target, ls = t ? sessions.get(t) : undefined
-      return send(res, 200, { ...listenStatus(), plugged: !!ls?.meta.plugged, speakers: ls?.meta.speakers ?? {}, room: ls?.meta.room ?? {}, lines: ls ? namedLines(ls.meta, ls.getEvents()) : [] })
+      const { sent: _sent, knock: _knock, ...st } = listenStatus()
+      return send(res, 200, { ...st, plugged: !!ls?.meta.plugged, speakers: ls?.meta.speakers ?? {}, room: ls?.meta.room ?? {}, lines: ls ? namedLines(ls.meta, ls.getEvents()) : [] })
     }
     if (method === 'POST' && id === 'target') {
       const t = (await json(req)).target
@@ -1309,6 +1317,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       if (!s) throw new HttpError(404, 'No such session')
       const segs = cleanSegments(body.segments), ok = segs.filter((seg) => hears(s.meta, seg.t0))
       for (const seg of ok) s.speech(seg)
+      if (ok.length) { sentTo(s.meta.id, from); broadcastListen() }
       listenAutoTurn(s)
       return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, plugged: !!s.meta.plugged })
     }

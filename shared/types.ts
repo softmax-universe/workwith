@@ -295,8 +295,10 @@ export type Settings = {
 export type ClientMsg = { type: 'viewing'; sessionId: string | null }
 
 // Which session the listener transcribes into (null: none), and the listener that asked last.
+// sent: the listener that last posted lines to each session (name '' when it gave none), also to
+// one it chose itself. knock: a listener that asked or posted while the listen setting is off.
 export type Room = { count?: number; names?: string[] }
-export type ListenStatus = { target: string | null; worker?: { name: string; seen: number } }
+export type ListenStatus = { target: string | null; worker?: { name: string; seen: number }; sent?: Record<string, { name: string; at: number }>; knock?: { name: string; seen: number } }
 
 export type ServerMsg =
   // defaultDir: the folder the new session dialog starts in (CODINGER_DEFAULT_DIR, else your home).

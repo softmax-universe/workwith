@@ -11,6 +11,10 @@ import { MicIcon } from './Icons.tsx'
 
 // A listener that asked within this long still runs: it asks every 1.5 s.
 const ALIVE_MS = 10_000
+// Lines came in for this session within this long: a listener sends here, whatever the desk's target is.
+const SENT_MS = 120_000
+// A listener asked within this long while Listen is off: say so.
+const KNOCK_MS = 30_000
 // This many voices with no name, and no room: ask who is here.
 const LOOSE = 6
 
@@ -20,8 +24,15 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   const [now, setNow] = useState(Date.now())
   const [room, setRoom] = useState(false)
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 3000); return () => clearInterval(t) }, [])
-  if (!M?.settings.listen) return null
+  if (!M) return null
   const status = M.listen ?? { target: null }
+  // Listen is off, and a listener tries to reach the desk: its lines go nowhere until it is on.
+  if (!M.settings.listen) return status.knock && now - status.knock.seen < KNOCK_MS ? (
+    <div className="listen-bar" data-pid="listen-bar">
+      <span className="muted"><MicIcon size={13} /> A listener{status.knock.name ? ` (${status.knock.name})` : ''} tries to reach this desk, but Listen is off: its lines go nowhere.</span>
+      <button className="link" data-pid="listen-turn-on" onClick={() => void api('/api/settings', 'PUT', { listen: true }, machineOf(m.id))}>Turn Listen on</button>
+    </div>
+  ) : null
   const here = status.target === localId(m.id)
   const other = status.target && !here ? st.sessions.find((s) => localId(s.id) === status.target && machineOf(s.id) === machineOf(m.id)) : null
   const alive = !!status.worker && now - status.worker.seen < ALIVE_MS
@@ -35,9 +46,15 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   const plugged = !!m.plugged
   const spoken = (st.events[m.id] ?? []).some((e) => e.t === 'speech')
   const ears = (p: boolean) => void api(`/api/sessions/${m.id}/ears`, 'POST', { plugged: p })
+  // A listener that chose this session itself sends lines here, and the desk's target is not this
+  // session: "Listen here" alone would look as if nothing listens.
+  const sent = status.sent?.[localId(m.id)]
+  const sending = !here && !plugged && !!sent && now - sent.at < SENT_MS
   return (
-    <div className={`listen-bar${here && !plugged ? ' on' : ''}`} data-pid="listen-bar">
-      {here
+    <div className={`listen-bar${(here || sending) && !plugged ? ' on' : ''}`} data-pid="listen-bar">
+      {sending
+        ? <span className="listen-dot" data-pid="listen-sent" title="A listener that chose this session itself sends its lines here. Plug the ears to keep them out"><MicIcon size={13} /> Listening{sent!.name ? ` (sent by ${sent!.name})` : ' (a listener sends lines here)'}</span>
+        : here
         ? <span className="listen-dot" title={alive ? `The listener on ${status.worker!.name} hears this session` : 'No listener runs'}><MicIcon size={13} /> {plugged ? 'The listener records, but the ears are plugged' : alive ? 'Listening' : 'Listening, but no listener runs'}</span>
         : <button className="link" title={plugged ? 'Unplugs the ears, and asks the listener to record for this session' : 'Asks the listener to record for this session'} onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>}
       {!here && other && <span className="muted">The listener now listens in “{other.title}”.</span>}

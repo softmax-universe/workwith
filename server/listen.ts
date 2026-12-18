@@ -32,6 +32,11 @@ export function setTarget(target: string | null) {
 // is dropped, whatever the listener does.
 export const hears = (m: Pick<SessionMeta, 'plugged'>, t0: number) => !m.plugged || t0 <= m.plugged
 export function workerSeen(name: string) { status = { ...status, worker: { name, seen: Date.now() } } }
+// A session took lines from this listener just now: the page of a session the listener chose
+// itself then says so, where the desk's own target says nothing.
+export function sentTo(sid: string, name: string) { status = { ...status, sent: { ...status.sent, [sid]: { name, at: Date.now() } } } }
+// A listener asked or posted while Listen is off: the page says so, or its lines pile up unseen.
+export function knocked(name: string) { status = { ...status, knock: { name, seen: Date.now() } } }
 
 // Clean segments from the listener: text, and times in ms.
 export function cleanSegments(raw: unknown): { text: string; t0: number; t1: number; speaker?: string; cluster?: string }[] {

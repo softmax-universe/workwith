@@ -5,7 +5,10 @@ record or transcribe: a **listener** does, a program of yours on a computer with
 This page says what a listener must do, so you can build one with any speech recognition.
 
 Turn Listen on with `"listen": true` in the settings of the desk. Each session then shows
-**Listen here** above its message box. Until then, the two routes below answer 404.
+**Listen here** above its message box. Until then, the two routes below answer 404 with
+`{ "error": "Listen is off on this desk: …", "listen": "off" }`. Log that once, and keep your
+lines to send later: nothing takes them. The page of the desk then shows that a listener tries
+to reach it, with a button to turn Listen on.
 
 ## The two routes
 
@@ -64,7 +67,8 @@ The answer:
 { "ok": true, "taken": 1, "dropped": 0, "plugged": false }
 ```
 
-A session that does not exist gives 404. When the post fails (the desk restarts now and then),
+A session that does not exist gives 404 (with no `listen` in the answer). Send the
+`x-listen-worker` header here too: the page shows the name. When the post fails (the desk restarts now and then),
 keep the segments and send them with the next ones.
 
 ## Two kinds of listener
@@ -81,7 +85,8 @@ The user steers it from the page: **Listen here** makes a session the `target`, 
 
 **A listener that chose its session itself** posts to a session id you gave it, and need not
 ask `GET /api/listen`. Each session takes segments by default, so nobody has to press
-**Listen here** first. It can record as long as it likes.
+**Listen here** first. It can record as long as it likes. For 2 minutes after a post, the
+session shows "Listening (sent by <your name>)".
 
 ## Plugged ears
 
@@ -99,7 +104,8 @@ your choice. **Listen here** unplugs the ears of the session.
 
 Each segment is one line in the timeline of the session, with its time and its voice. Claude
 does not get it at once: the lines it has not heard go with the user's next message, or when
-the user presses **Send now**.
+the user presses **Send now**. With **Auto** on in the Listen bar, Claude also takes a turn
+with them by itself, every so many minutes or words, whichever comes first.
 
 ## A small listener
 

@@ -248,7 +248,8 @@ wakes from sleep.
 With `"listen": true` in the settings, a session can take in what people say in the room:
 **Listen here** above the message box, **Stop the listener** to end the recording, and
 **Plug ears** to keep speech out of the session while a listener records on. The lines show in the timeline
-and go to Claude with your next message. Codinger does not record: a listener of yours does,
+and go to Claude with your next message, or by themselves with **Auto** on (a turn every so
+many minutes or words). Codinger does not record: a listener of yours does,
 a program on a computer with a microphone. [docs/listener.md](docs/listener.md) says what it
 must do.
 
