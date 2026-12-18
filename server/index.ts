@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { keepListenIn, listenStatus, setTarget, takes, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, hears, workerSeen, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart } from './listen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -1265,23 +1265,26 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       if (typeof worker === 'string' && worker) { workerSeen(worker.slice(0, 80)); broadcastListen() }
       // The listener also gets the names you gave its voices, and who is in the room.
       const t = listenStatus().target, ls = t ? sessions.get(t) : undefined
-      return send(res, 200, { ...listenStatus(), speakers: ls?.meta.speakers ?? {}, room: ls?.meta.room ?? {}, lines: ls ? namedLines(ls.meta, ls.getEvents()) : [] })
+      return send(res, 200, { ...listenStatus(), plugged: !!ls?.meta.plugged, speakers: ls?.meta.speakers ?? {}, room: ls?.meta.room ?? {}, lines: ls ? namedLines(ls.meta, ls.getEvents()) : [] })
     }
     if (method === 'POST' && id === 'target') {
       const t = (await json(req)).target
-      setTarget(typeof t === 'string' && sessions.has(t) ? t : null)
+      const ls = typeof t === 'string' ? sessions.get(t) : undefined
+      setTarget(ls ? t : null)
+      // Listen here in a session with plugged ears takes the plugs out.
+      if (ls?.meta.plugged) { ls.meta.plugged = undefined; metaChanged() }
       broadcastListen()
       return send(res, 200, listenStatus())
     }
-    // Only what was said while the session listened goes in (takes): after Stop, the rest is dropped,
-    // and the answer tells the listener so.
+    // Any session takes segments, also one the listener chose itself, unless its ears are plugged
+    // (hears): then they are dropped, and the answer tells the listener so.
     if (method === 'POST' && id === 'segments') {
       const body = await json(req)
       const s = sessions.get(String(body.target ?? ''))
       if (!s) throw new HttpError(404, 'No such session')
-      const segs = cleanSegments(body.segments), ok = segs.filter((seg) => takes(s.meta.id, seg.t0))
+      const segs = cleanSegments(body.segments), ok = segs.filter((seg) => hears(s.meta, seg.t0))
       for (const seg of ok) s.speech(seg)
-      return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, target: listenStatus().target })
+      return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, plugged: !!s.meta.plugged })
     }
   }
   if (a === 'tasks') {
@@ -1866,6 +1869,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       metaChanged()
       return send(res, 200, { ok: true })
     }
+    // Plug the ears of this session (speech from any listener is dropped from now on), or unplug them.
+    case 'ears': { s.meta.plugged = body.plugged ? Date.now() : undefined; metaChanged(); return send(res, 200, { ok: true, plugged: !!s.meta.plugged }) }
     // Who is in the room: how many people, and their names.
     case 'room': { s.meta.room = cleanRoom(body); metaChanged(); return send(res, 200, { ok: true }) }
     // Send what was said in the room since Claude last heard, with no message of yours.

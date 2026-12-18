@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { unheard } from '../shared/listen.ts'
-import { cleanRoom, cleanSegments, fixSpeech, namedLines, setTarget, speechPart, takes } from './listen.ts'
+import { cleanRoom, cleanSegments, fixSpeech, hears, namedLines, speechPart } from './listen.ts'
 import type { Event } from '../shared/types.ts'
 
 const speech = (seq: number, text: string): Event => ({ seq, ts: seq, t: 'speech', text, t0: seq * 1000, t1: seq * 1000 + 500 })
@@ -77,16 +77,8 @@ test('a name for one line wins over its voice, and the listener gets it by t0', 
   assert.deepEqual(namedLines(m, ev), [{ t0: 2000, name: 'Kim Example' }])
 })
 
-test('after Stop, only what was said before the stop goes in', () => {
-  setTarget('a', 1000)
-  assert.ok(takes('a', 5000))
-  assert.ok(!takes('b', 5000), 'a session that never listened takes nothing')
-  setTarget(null, 6000)
-  assert.ok(takes('a', 5500), 'said before the stop, posted after it')
-  assert.ok(!takes('a', 6500), 'said after the stop')
-  setTarget('b', 7000)
-  assert.ok(takes('b', 7500)); assert.ok(!takes('a', 7500))
-  setTarget('a', 8000)
-  assert.ok(takes('a', 9000)); assert.ok(takes('b', 7900)); assert.ok(!takes('b', 8100))
-  setTarget(null, 9500)
+test('a session with plugged ears takes only what was said before', () => {
+  assert.ok(hears({}, 5000), 'open unless plugged, also for a listener that chose the session itself')
+  assert.ok(hears({ plugged: 6000 }, 5500), 'said before, posted after')
+  assert.ok(!hears({ plugged: 6000 }, 6500))
 })

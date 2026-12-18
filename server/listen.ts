@@ -12,27 +12,25 @@ import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
 import { speakerOf, speechText, unheard, voiceNumbers, type SpeechPart } from '../shared/listen.ts'
 
 // The session that listens survives a restart of Codinger (a listener in the room goes on):
-// index.ts names the file it is kept in. So does when each session stopped (stopped: id -> ms).
+// index.ts names the file it is kept in.
 let file: string | null = null
 let status: ListenStatus = { target: null }
-let stopped: Record<string, number> = {}
 export function keepListenIn(f: string) {
   file = f
-  try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); status = { target: j.target ?? null }; stopped = j.stopped ?? {} } catch { /* none yet */ }
+  try { status = { target: JSON.parse(fs.readFileSync(f, 'utf8')).target ?? null } } catch { /* none yet */ }
 }
 
 export const listenStatus = () => status
-export function setTarget(target: string | null, now = Date.now()) {
-  if (status.target && status.target !== target) stopped[status.target] = now
+export function setTarget(target: string | null) {
   status = { ...status, target }
-  if (file) fs.writeFileSync(file, JSON.stringify({ target, stopped }))
+  if (file) fs.writeFileSync(file, JSON.stringify({ target }))
 }
 
-// Stop holds whatever the listener does: a segment goes in only for the session that listens,
-// or for one that stopped when the segment was said before the stop (the listener transcribes
-// a few seconds behind). A listener that posts on after Stop, or to a session of its own choice,
-// gets its segments dropped.
-export const takes = (target: string, t0: number) => target === status.target || t0 <= (stopped[target] ?? 0)
+// To record and to receive are two things. Stop (no target) asks a listener that follows the desk
+// to stop recording. A listener can also post to a session it chose itself, and the session takes
+// that too, unless you plugged its ears (meta.plugged: since when): then what was said after that
+// is dropped, whatever the listener does.
+export const hears = (m: Pick<SessionMeta, 'plugged'>, t0: number) => !m.plugged || t0 <= m.plugged
 export function workerSeen(name: string) { status = { ...status, worker: { name, seen: Date.now() } } }
 
 // Clean segments from the listener: text, and times in ms.

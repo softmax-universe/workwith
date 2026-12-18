@@ -29,24 +29,28 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   // count and names stop that.
   const loose = !m.room?.count && !m.room?.names?.length ? [...voicesOf(st.events[m.id] ?? []).keys()].filter((c) => !m.speakers?.[c]).length : 0
   const target = (t: string | null) => void api('/api/listen/target', 'POST', { target: t }, machineOf(m.id))
-  if (!here && !waiting) return (
-    <div className="listen-bar" data-pid="listen-bar">
-      <button className="link" onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>
-      {other && <span className="muted">The listener now listens in “{other.title}”.</span>}
-      {!alive && <span className="muted">No listener runs. Start one on the computer in the room: <a href="https://github.com/softmax-universe/workwith/blob/main/docs/listener.md" target="_blank" rel="noreferrer">how to build a listener</a>.</span>}
-    </div>
-  )
+  // Stop and Plug ears are two things: Stop asks the listener to stop recording; plugged ears
+  // drop what any listener posts here, also one that chose this session itself and records on.
+  const plugged = !!m.plugged
+  const spoken = (st.events[m.id] ?? []).some((e) => e.t === 'speech')
+  const ears = (p: boolean) => void api(`/api/sessions/${m.id}/ears`, 'POST', { plugged: p })
   return (
-    <div className={`listen-bar${here ? ' on' : ''}`} data-pid="listen-bar">
+    <div className={`listen-bar${here && !plugged ? ' on' : ''}`} data-pid="listen-bar">
       {here
-        ? <span className="listen-dot" title={alive ? `The listener on ${status.worker!.name} hears this session` : 'No listener runs'}><MicIcon size={13} /> {alive ? 'Listening' : 'Listening, but no listener runs'}</span>
-        : <button className="link" onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>}
+        ? <span className="listen-dot" title={alive ? `The listener on ${status.worker!.name} hears this session` : 'No listener runs'}><MicIcon size={13} /> {plugged ? 'The listener records, but the ears are plugged' : alive ? 'Listening' : 'Listening, but no listener runs'}</span>
+        : <button className="link" title={plugged ? 'Unplugs the ears, and asks the listener to record for this session' : 'Asks the listener to record for this session'} onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>}
+      {!here && other && <span className="muted">The listener now listens in “{other.title}”.</span>}
+      {!here && !alive && !spoken && <span className="muted">No listener runs. Start one on the computer in the room: <a href="https://github.com/softmax-universe/workwith/blob/main/docs/listener.md" target="_blank" rel="noreferrer">how to build a listener</a>.</span>}
+      {!here && plugged && <span className="muted">Ears plugged: this session takes no speech.</span>}
       {waiting > 0 && <span className="muted">{waiting} {waiting === 1 ? 'line goes' : 'lines go'} to Claude with your next message</span>}
       {waiting > 0 && <button className="link" onClick={() => void api(`/api/sessions/${m.id}/speech`, 'POST', {})}>Send now</button>}
       {here && (room
         ? <RoomEdit m={m} onDone={() => setRoom(false)} />
         : <button className={`link${loose >= LOOSE ? ' listen-loose' : ''}`} title="How many people are in the room, and who" onClick={() => setRoom(true)}>{loose >= LOOSE ? `${loose} voices with no name. Who is here?` : roomLabel(m)}</button>)}
-      {here && <button className="link" onClick={() => target(null)}>Stop</button>}
+      {here && <button className="link" data-pid="listen-stop" title="Asks the listener to stop recording. A listener that chose this session itself can go on: plug the ears to keep its lines out" onClick={() => target(null)}>Stop the listener</button>}
+      {plugged
+        ? <button className="link" data-pid="listen-unplug" title="This session takes speech again" onClick={() => ears(false)}>Unplug ears</button>
+        : (here || spoken) && <button className="link" data-pid="listen-plug" title="This session takes no more speech, whatever a listener does. The listener can go on recording" onClick={() => ears(true)}>Plug ears</button>}
     </div>
   )
 }

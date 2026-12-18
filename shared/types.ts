@@ -100,6 +100,8 @@ export type SessionMeta = {
   // each line's voice to that person's, which splits a voice that took two people.
   speechWho?: Record<string, string>
   speechTold?: { seq: number; from: string; to: string }[]
+  // Ears plugged since this time (ms): the session drops what a listener says was said after it.
+  plugged?: number
   // Who wrote in it, by login, when Codinger knows people apart (Person): their name, and when
   // they last sent something. The sidebar shows the sessions you were in, and who else is in one now.
   writers?: Record<string, Writer>

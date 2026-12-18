@@ -22,6 +22,7 @@ ask for 10 seconds shows as "No listener runs".
 ```json
 {
   "target": "k3f9x2",
+  "plugged": false,
   "worker": { "name": "laptop", "seen": 1766000000000 },
   "speakers": { "x1-3": "Alex Example" },
   "room": { "count": 3, "names": ["Alex Example", "Sam Example"] },
@@ -52,7 +53,7 @@ You can ignore `speakers`, `room` and `lines`: they only help a listener that te
 - `text`: one utterance, 4000 characters at most. A segment with no text is dropped.
 - `t0`, `t1`: when the utterance started and ended, in milliseconds since 1970 (UTC), by the
   clock of the listener. `t0` is required. Keep that clock right: the desk compares `t0` with
-  the time of a Stop.
+  the time the user plugged the ears of the session.
 - `cluster` (optional, 40 characters at most): your id for the voice, the same for each line
   of that voice. The user can then name the voice with a click. End it in `-<number>`.
 - `speaker` (optional): your guess of the name. End it in `?` when you are not sure.
@@ -60,25 +61,39 @@ You can ignore `speakers`, `room` and `lines`: they only help a listener that te
 The answer:
 
 ```json
-{ "ok": true, "taken": 1, "dropped": 0, "target": "k3f9x2" }
+{ "ok": true, "taken": 1, "dropped": 0, "plugged": false }
 ```
 
 A session that does not exist gives 404. When the post fails (the desk restarts now and then),
 keep the segments and send them with the next ones.
 
-## Stop
+## Two kinds of listener
 
-**The microphone must be open only while `target` is not `null`.** When `target` changes:
+To record and to have a session receive are two things, and the desk keeps them apart.
 
-1. Close the microphone at once.
+**A listener that follows the desk** records only for the session that `GET /api/listen` names.
+The user steers it from the page: **Listen here** makes a session the `target`, and
+**Stop the listener** makes the `target` `null`. When `target` changes:
+
+1. Close the microphone at once (or stop sending, if you record for another purpose too).
 2. Transcribe the audio you already have, and post it with the old `target`.
-3. If the new `target` is a session, open the microphone for it.
+3. If the new `target` is a session, record for it.
 
-The desk also holds the Stop itself. It takes a segment only for the session that listens, or
-for a session that stopped when the segment's `t0` is before the stop. It drops the rest and
-counts them in `dropped`. So a listener cannot post to a session of its own choice, and one
-that records after Stop gets nothing into the timeline. `dropped` above 0 means your listener
-missed a Stop or its clock is wrong.
+**A listener that chose its session itself** posts to a session id you gave it, and need not
+ask `GET /api/listen`. Each session takes segments by default, so nobody has to press
+**Listen here** first. It can record as long as it likes.
+
+## Plugged ears
+
+The user can plug the ears of a session (**Plug ears** in its Listen bar). The session then
+drops each segment whose `t0` is after that moment, from any listener, and counts it in
+`dropped`. Segments said before it still go in, so a listener that transcribes a few seconds
+behind loses nothing. This is the user's way to keep speech out of a session while a listener
+records on.
+
+`plugged` is in the answer to each post, and in `GET /api/listen` for the `target`. While it is
+`true`, your segments for that session go nowhere. You can go on recording or pause: that is
+your choice. **Listen here** unplugs the ears of the session.
 
 ## What the desk does with a segment
 
@@ -114,7 +129,7 @@ threading.Thread(target=poll, daemon=True).start()
 while True:
     text = input()                             # your microphone and recognition go here
     now = int(time.time() * 1000)
-    if target:                                 # never record or post while no session listens
+    if target:                                 # this one follows the desk: no target, no post
         print(call("POST", "/api/listen/segments",
                    {"target": target, "segments": [{"text": text, "t0": now, "t1": now}]}))
 ```
