@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import type { Anchor, Block, Event, ImageRef, Part, Task } from '../../../shared/types.ts'
-import { addDraft, agentName, api, closeSession, draftsOf, media, removeDraft, rewind, select, state, uid, useStore, here } from '../store.ts'
+import { addDraft, agentName, api, closeSession, draftsOf, localId, machineOf, media, removeDraft, rewind, select, state, uid, useStore, here } from '../store.ts'
 import { mediaKind } from '../../../shared/media.ts'
 import { anchorFromRange, passageQuote, setHighlights } from '../anchoring.ts'
 import { clockTime, fullTime, holdKeyboard, renderInline, renderMd, renderText } from '../util.ts'
@@ -25,8 +25,17 @@ import { WithPastes } from './Paste.tsx'
 import { openFile } from './FileBrowser.tsx'
 import { baseName } from './FileView.tsx'
 import { SpeechLine } from './ListenBar.tsx'
+import { NewSession } from './NewSession.tsx'
 
 type PermEvent = Extract<Event, { t: 'permission' }>
+
+// The first message of a session started on a passage: the passage as a quote, under a link
+// to the session it is from (the form agents use for a session, which the transcript shows
+// as a link), then room for what you ask.
+export function quotePrompt(id: string, title: string, quote: string): string {
+  const name = title.replace(/[\[\]\n]/g, ' ').trim()
+  return `From the session [${name}](session:${id}):\n\n${quote.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')}\n\n`
+}
 type Folded = {
   results: Map<string, Extract<Event, { t: 'tool_result' }>>
   resolved: Map<string, string>
@@ -129,8 +138,11 @@ export function Transcript({ sid }: { sid: string }) {
 
   // Select any of Claude's text and a comment opens on it, focused, as in Marginer.
   // With the Comment button on (Settings), the selection stays for copying, and a
-  // button by it (or ⌘⌥M, as in Google Docs) opens the comment.
-  const [offer, setOffer] = useState<{ x: number; y: number; make(): void } | null>(null)
+  // button by it (or ⌘⌥M, as in Google Docs) opens the comment. "New session" next to it
+  // starts a session on the selection: the New session dialog opens in this session's folder,
+  // its first message the passage as a quote under a link to this session.
+  const [offer, setOffer] = useState<{ x: number; y: number; make(): void; start(): void } | null>(null)
+  const [startOn, setStartOn] = useState<{ cwd: string; machine: string; prompt: string } | null>(null)
   useEffect(() => {
     if (!offer) return
     const gone = () => { if (getSelection()?.isCollapsed) setOffer(null) }
@@ -193,11 +205,17 @@ export function Transcript({ sid }: { sid: string }) {
         sel?.removeAllRanges()
         addDraft(sid, { id, kind: 'note', anchor, quote, text: '', images: [], createdAt: Date.now(), ...(whole ? { whole: true } : {}), ...(itemKey ? { itemKey } : {}) })
       }
+      const start = () => {
+        setOffer(null)
+        sel?.removeAllRanges()
+        const s = state.sessions.find((x) => x.id === sid)
+        setStartOn({ cwd: s?.cwd ?? '', machine: machineOf(sid), prompt: quotePrompt(localId(sid), s?.title ?? '', quote) })
+      }
       // With the Comment button on (Settings), a selection made with the mouse stays, and the
-      // button by it opens the comment. A touch opens it as before.
+      // buttons by it open the comment or the new session. A touch opens the comment as before.
       if (state.commentButton && !hold && !now) {
         const box = r.getBoundingClientRect()
-        return setOffer({ x: box.right, y: box.top, make })
+        return setOffer({ x: box.right, y: box.top, make, start })
       }
       // Only now: the hidden field's focus clears the selection.
       if (hold) holdKeyboard()
@@ -313,7 +331,11 @@ export function Transcript({ sid }: { sid: string }) {
   return (
     <div className="transcript-wrap">
     {/* Keeps the selection: mousedown would otherwise clear it before the click. */}
-    {offer && createPortal(<button className="comment-offer" style={{ left: offer.x, top: offer.y }} title="Comment (⌘⌥M)" onMouseDown={(e) => e.preventDefault()} onClick={() => offer.make()}>Comment</button>, document.body)}
+    {offer && createPortal(<div className="comment-offer" style={{ left: offer.x, top: offer.y }} onMouseDown={(e) => e.preventDefault()}>
+      <button title="Comment (⌘⌥M)" onClick={() => offer.make()}>Comment</button>
+      <button title="Start a new session with this text; it links back to this session" onClick={() => offer.start()}>New session</button>
+    </div>, document.body)}
+    {startOn && <NewSession cwd={startOn.cwd} machine={startOn.machine} prompt={startOn.prompt} onClose={() => setStartOn(null)} />}
     <div
       className="transcript" ref={scroller}
       // New output is followed only while you are at the end; any move up lets go at once.

@@ -1799,8 +1799,11 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .held-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The Comment button by a selection, when selecting does not open a comment (Settings). */
-.comment-offer { position: fixed; z-index: 50; transform: translate(6px, calc(-100% - 4px)); padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: calc(12.5px * var(--fs, 1)); box-shadow: 0 2px 8px rgba(0, 0, 0, .15); cursor: pointer; }
-.comment-offer:hover { border-color: var(--accent); color: var(--accent); }
+.comment-offer { position: fixed; z-index: 50; transform: translate(6px, calc(-100% - 4px)); display: flex; border-radius: 6px; border: 1px solid var(--line); background: var(--card); box-shadow: 0 2px 8px rgba(0, 0, 0, .15); white-space: nowrap; }
+.comment-offer button { all: unset; padding: 3px 10px; color: var(--text); font-size: calc(12.5px * var(--fs, 1)); cursor: pointer; }
+.comment-offer button + button { border-left: 1px solid var(--line); }
+.comment-offer button:hover { color: var(--accent); }
+.comment-offer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
 
 /* The rest of the agent (StatusPanel.tsx): a line under the agent's name, and a dropdown over the sessions. */
 .brand { position: relative; }

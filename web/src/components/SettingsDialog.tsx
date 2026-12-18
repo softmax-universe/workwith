@@ -119,9 +119,9 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
                 <input type="checkbox" checked={st.showSteps} onChange={(e) => { state.showSteps = e.target.checked; changed() }} />
                 Show Claude's in-between messages
               </label>
-              <label className="settings-check" title="As in Google Docs: the selection stays, so you can copy it. Click Comment, or press ⌘⌥M, to comment on it. Applies to this browser.">
+              <label className="settings-check" title="As in Google Docs: the selection stays, so you can copy it. Click Comment, or press ⌘⌥M, to comment on it; click New session to start a session with it. Applies to this browser.">
                 <input type="checkbox" checked={st.commentButton} onChange={(e) => { state.commentButton = e.target.checked; changed() }} />
-                Selecting text shows a Comment button, instead of opening a comment
+                Selecting text shows Comment and New session buttons, instead of opening a comment
               </label>
               <label className="settings-check" title="In the message box and in every reply box. Ctrl+J is a line break either way. Applies to this browser.">
                 Send with
