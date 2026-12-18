@@ -178,3 +178,20 @@ test('a logo added later is worn once the minute it is kept for has passed, unde
   assert.equal(found(d), 'logo.svg')
   t.mock.timers.reset()
 })
+
+test('the options a click on the icon cycles through: automatic, the other images, the emoji, the critter', async () => {
+  const { iconOptions, fileIcon, fileOfIcon } = await import('./projecticons.ts')
+  const other = svg.replace('#36c', '#c63')
+  const d = repo('options', { 'public/favicon.svg': svg, 'assets/logo.svg': other, 'docs/logo-copy.svg': other, 'README.md': '# Options' })
+  const list = iconOptions(undefined, { [d]: '🧪' }, d)
+  // The second logo is the same image as the first, so it is offered once.
+  assert.deepEqual(list.map((o) => o.icon), [null, fileIcon(d, 'assets/logo.svg'), '🧪', 'none'])
+  assert.match((list[0].show as { url: string }).url, /^\/api\/project-icon\?cwd=/)
+  // One set by hand that is none of these stays in the cycle; a picked image of the folder is worn.
+  assert.deepEqual(iconOptions({ [d]: '🚀' }, { [d]: '🧪' }, d).map((o) => o.icon), [null, fileIcon(d, 'assets/logo.svg'), '🧪', '🚀', 'none'])
+  assert.deepEqual(iconOf({ [d]: fileIcon(d, 'assets/logo.svg') }, undefined, d), { url: fileIcon(d, 'assets/logo.svg') })
+  // Only an image inside the folder can be named.
+  assert.equal(fileOfIcon(d, 'assets/logo.svg'), path.join(d, 'assets/logo.svg'))
+  assert.equal(fileOfIcon(d, '../pwa/public/icons/pwa-512.png'), null)
+  assert.equal(fileOfIcon(d, 'README.md'), null)
+})

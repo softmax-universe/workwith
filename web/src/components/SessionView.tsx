@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Held as HeldReplies, Mail, Part, PermissionMode, SessionMeta, SlashCommand } from '../../../shared/types.ts'
 import { MAX_RUN } from '../../../shared/mail.ts'
-import { agentName, api, archiveAsksOf, cancelOutbox, changed, closeSession, composerOf, draftsOf, hasContent, loadEvents, othersLive, queuedParts, select, sendQueued, senders, setComposer, state, undismissItem, useStore, deselect, globalId, machineOf, localId, quietly, panelOf, setPanel, type PanelTab } from '../store.ts'
+import { agentName, api, archiveAsksOf, cancelOutbox, changed, closeSession, composerOf, draftsOf, hasContent, loadEvents, othersLive, queuedParts, select, sendQueued, senders, setComposer, state, undismissItem, useStore, deselect, globalId, machineOf, localId, LOCAL, quietly, panelOf, setPanel, type PanelTab } from '../store.ts'
 import { withoutImages } from '../../../shared/images.ts'
 import { fatigue, kTokens } from '../util.ts'
 import { Mascot, STATUS_LABEL } from './Mascot.tsx'
-import { SessionFace } from './ProjectIcon.tsx'
+import { IconButton, SessionFace } from './ProjectIcon.tsx'
 import { dragToGroup } from './Sidebar.tsx'
 import { RichInput } from './Inputs.tsx'
 import { Who } from './Who.tsx'
@@ -123,9 +123,10 @@ export function SessionHeader({ m, extra }: { m: SessionMeta; extra?: React.Reac
   return (
     <header ref={head} className={`session-head${narrow ? ' narrow' : ''}${more ? ' head-open' : ''}`}>
       {/* Drag it onto a group in the sidebar to move the session there. */}
-      <span className="head-critter" onPointerDown={(e) => dragToGroup(e, m)}>
-        <SessionFace s={m} size={44} title={STATUS_LABEL[m.status]} />
-      </span>
+      {/* A click gives the folder its next icon, a right click a picker; on another machine, the icon only. */}
+      {machineOf(m.id) === LOCAL
+        ? <IconButton s={m} onPointerDown={(e) => dragToGroup(e, m)}>{(open) => <SessionFace s={m} size={44} title={open ? undefined : `${STATUS_LABEL[m.status]} · click for the folder's next icon, right click to choose one`} />}</IconButton>
+        : <span className="head-critter" onPointerDown={(e) => dragToGroup(e, m)}><SessionFace s={m} size={44} title={STATUS_LABEL[m.status]} /></span>}
       <div className="head-main">
         {editing
           ? <input className="title-edit" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { setTitle(m.title); setEditing(false) } }} />

@@ -183,6 +183,10 @@ function pointed(dir: string, files: string[]): string[] {
 
 // quick: for a long list of folders (the folder picker), a shorter walk: 3 levels, 400 entries.
 function findIn(dir: string, from?: string, quick = false): string | null {
+  return rankIn(dir, from, quick)[0] ?? null
+}
+// Every image that counts as the folder's icon, best first: findIn's pick, then the ones it passed over.
+function rankIn(dir: string, from?: string, quick = false): string[] {
   // A folder in no repository (a home folder) is looked at only near its top.
   const deep = quick ? 3 : 6
   const images: { file: string; many: boolean }[] = []
@@ -214,10 +218,8 @@ function findIn(dir: string, from?: string, quick = false): string | null {
     }
   }
   walk(dir, 0)
-  const hit = pointed(dir, pointers).find((f) => !isDefault(f))
-  if (hit) return hit
   const ranked = images.map(({ file, many }) => ({ file, ...score(dir, file, many) })).filter((x) => x.base >= 25).sort((a, b) => b.rank - a.rank)
-  return ranked.find((x) => !isDefault(x.file))?.file ?? null
+  return [...new Set([...pointed(dir, pointers), ...ranked.map((x) => x.file)])].filter((f) => !isDefault(f))
 }
 
 // Kept a minute, so the sidebar's asks don't walk the disk each time, and a logo added later shows soon.
@@ -291,6 +293,48 @@ export function iconOf(icons: Record<string, string> | undefined, emoji: Record<
   try { v = Math.round(fs.statSync(g.file).mtimeMs) } catch { /* gone */ }
   // The url names the file, so a better icon found later is a new url, not the browser's old copy.
   return { url: `/api/project-icon?cwd=${encodeURIComponent(cwd)}${quick ? '&quick=1' : ''}&v=${v}-${crypto.createHash('md5').update(g.file).digest('hex').slice(0, 8)}` }
+}
+
+// What a click on a session's icon cycles through, and its picker offers (web: ProjectIcon.tsx:
+// IconButton), for a folder: what it wears with nothing set here (icon: null), up to 6 other images
+// found in it, the emoji Claude picked for it, and the critter. icon is what to PUT to
+// /api/project-icons; show is how it looks. An image of the folder is named by its path in it.
+export type IconOption = { icon: string | null; show: ProjectIcon; label: string }
+export const fileIcon = (cwd: string, rel: string) => `/api/project-icon?cwd=${encodeURIComponent(cwd)}&file=${encodeURIComponent(rel)}`
+// The file an icon made by fileIcon names, if it is an image inside the folder.
+export function fileOfIcon(cwd: string, rel: string): string | null {
+  const f = path.resolve(cwd, rel)
+  return IMAGE.test(f) && (f + path.sep).startsWith(path.resolve(cwd) + path.sep) && readable(cwd) && isFile(f) ? f : null
+}
+export function iconOptions(icons: Record<string, string> | undefined, emoji: Record<string, string> | undefined, cwd: string): IconOption[] {
+  const rest = { ...icons }
+  delete rest[cwd]
+  const auto = resolve(rest, emoji, cwd)
+  const out: IconOption[] = [{ icon: null, show: iconOf(rest, emoji, cwd), label: 'Automatic' }]
+  if (readable(cwd) && projectAt(cwd)) {
+    // One of each image: a project often has the same logo in several sizes and places.
+    const seen = new Set<string>()
+    const sum = (f: string) => { try { return crypto.createHash('md5').update(fs.readFileSync(f)).digest('hex') } catch { return f } }
+    if (auto && 'file' in auto) seen.add(sum(auto.file))
+    for (const f of rankIn(cwd).slice(0, 30)) {
+      if (out.length > 6) break
+      let size = 0
+      try { size = fs.statSync(f).size } catch { /* gone */ }
+      if (!size || size > 5_000_000) continue
+      const h = sum(f)
+      if (seen.has(h)) continue
+      seen.add(h)
+      const rel = path.relative(cwd, f).split(path.sep).join('/')
+      out.push({ icon: fileIcon(cwd, rel), show: { url: `${fileIcon(cwd, rel)}&v=${h.slice(0, 8)}` }, label: rel })
+    }
+  }
+  const e = emoji?.[emojiKey(cwd)]
+  if (e && !(auto && 'emoji' in auto && auto.emoji === e)) out.push({ icon: e, show: { emoji: e }, label: 'Emoji' })
+  // One set by hand that is none of these (an image you gave, an emoji you chose) stays in the cycle.
+  const now = icons?.[cwd]
+  if (now && now !== 'none' && !out.some((o) => o.icon === now)) out.push({ icon: now, show: now.startsWith('/api/') ? { url: now } : { emoji: now }, label: 'Yours' })
+  out.push({ icon: 'none', show: null, label: 'The critter' })
+  return out
 }
 
 // Once for each repository while the server runs, even if Claude gives no emoji.

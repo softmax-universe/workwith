@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { allEmoji, searchEmoji, topEmoji, type EmojiInfo } from '../emoji.ts'
 
-export function EmojiPicker({ onPick, onClose }: { onPick(e: string): void; onClose(): void }) {
+// inline: a part of another popover (the project icon's picker), which places it and closes it.
+export function EmojiPicker({ onPick, onClose, inline = false }: { onPick(e: string): void; onClose(): void; inline?: boolean }) {
   const [list, setList] = useState<EmojiInfo[]>([])
   const [q, setQ] = useState('')
   // The emoji Enter picks: none until you arrow down into the grid; typing leaves it again.
@@ -16,7 +17,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick(e: string): void; onCl
   const [up, setUp] = useState(false)
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.offsetParent
-    if (!el || !anchor) return
+    if (!el || !anchor || inline) return
     let pane: HTMLElement | null = el.parentElement
     while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement
     const lim = pane ? pane.getBoundingClientRect() : { top: 0, bottom: innerHeight }
@@ -27,6 +28,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick(e: string): void; onCl
     if (!fitsDown && !fitsUp && pane) pane.scrollTop += a.bottom + 4 + h - (lim.bottom - gap)
   }, [list.length > 0])
   useEffect(() => {
+    if (inline) return
     const down = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) onClose() }
     document.addEventListener('mousedown', down)
     return () => document.removeEventListener('mousedown', down)
@@ -44,7 +46,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick(e: string): void; onCl
       ref={i === at ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>{e}</button>
   )
   return (
-    <div className="emoji-picker" ref={box} style={up ? { top: 'auto', bottom: 'calc(100% + 4px)' } : undefined} onMouseDown={(e) => { if (e.target !== e.currentTarget.querySelector('input')) e.preventDefault() }}>
+    <div className={`emoji-picker${inline ? ' inline' : ''}`} ref={box} style={up ? { top: 'auto', bottom: 'calc(100% + 4px)' } : undefined} onMouseDown={(e) => { if (e.target !== e.currentTarget.querySelector('input')) e.preventDefault() }}>
       {/* Not on a touch screen, where the keyboard would come up and move the emoji under the finger. */}
       <input autoFocus={!matchMedia('(pointer: coarse)').matches} placeholder="Search emoji" value={q} onChange={(e) => { setQ(e.target.value); setAt(-1) }} onKeyDown={(e) => {
         const grid = at >= 0

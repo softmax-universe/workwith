@@ -35,7 +35,7 @@ import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, s
 import type { Task, TaskNotify } from '../shared/types.ts'
 import { configsFor, probe, serversFor } from './mcpservers.ts'
 import { agentStatus, agentStatusPrompt, agentStatusText } from './agentstatus.ts'
-import { firstEmoji, iconFile, iconOf, iconType } from './projecticons.ts'
+import { fileOfIcon, firstEmoji, iconFile, iconOf, iconOptions, iconType } from './projecticons.ts'
 import { canRead, guardedMessage, readable } from './guarded.ts'
 import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, personOf, serveAgent } from './agent.ts'
 import { pageUnder, underBase } from './base.ts'
@@ -1444,14 +1444,27 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const quick = url.searchParams.get('quick') === '1'
     // A session's folder, or (for the folder picker, which lists any folder) any folder unless the
     // page is open to people you don't know (CODINGER_NO_SHELL).
-    const file = (!NO_SHELL && quick) || [...sessions.values()].some((s) => s.meta.cwd === cwd) ? iconFile(settings.projectIcons, cwd, quick) : null
+    // file: one image of the folder, picked by hand (iconOptions): for a session's folder, or the
+    // one that is set as that folder's icon (the folders under it wear it too).
+    const rel = url.searchParams.get('file')
+    const mine = [...sessions.values()].some((s) => s.meta.cwd === cwd)
+    const file = rel != null ? (mine || settings.projectIcons?.[cwd] === `/api/project-icon?cwd=${encodeURIComponent(cwd)}&file=${encodeURIComponent(rel)}` ? fileOfIcon(cwd, rel) : null)
+      : (!NO_SHELL && quick) || mine ? iconFile(settings.projectIcons, cwd, quick) : null
     if (!file) throw new HttpError(404, 'No icon')
     return sendFile(req, res, file, fs.statSync(file).size, { 'content-type': iconType(file), 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'cache-control': 'max-age=31536000, immutable' })
+  }
+  // What a click on the icon in a session's header cycles through, for a session's folder.
+  if (a === 'project-icon-options' && method === 'GET') {
+    const cwd = url.searchParams.get('cwd') ?? ''
+    if (![...sessions.values()].some((s) => s.meta.cwd === cwd)) throw new HttpError(404, 'No session in this folder')
+    return send(res, 200, iconOptions(settings.projectIcons, settings.projectEmoji, cwd))
   }
   if (a === 'project-icons' && method === 'PUT') {
     const body = await json(req)
     const cwd = String(body.cwd ?? '')
-    const icon = body.icon === 'none' || (typeof body.icon === 'string' && /^\/api\/images\/[\w.-]+$/.test(body.icon)) ? body.icon as string
+    // An image of the folder itself (iconOptions) is named by its path in that folder.
+    const own = (v: string) => { const u = new URL(v, 'http://x'); const rel = u.searchParams.get('file'); return u.pathname === '/api/project-icon' && u.searchParams.get('cwd') === cwd && rel != null && !!fileOfIcon(cwd, rel) && v === `/api/project-icon?cwd=${encodeURIComponent(cwd)}&file=${encodeURIComponent(rel)}` }
+    const icon = body.icon === 'none' || (typeof body.icon === 'string' && (/^\/api\/images\/[\w.-]+$/.test(body.icon) || (body.icon.startsWith('/api/project-icon?') && own(body.icon)))) ? body.icon as string
       : typeof body.icon === 'string' ? firstEmoji(body.icon) : null
     if (!cwd) throw new HttpError(400, 'No folder')
     const icons = { ...settings.projectIcons }

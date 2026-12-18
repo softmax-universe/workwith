@@ -1856,6 +1856,23 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .calm .row-person.live .who-badge, .calm .face-who.live .who-badge { animation: none; }
 .head-critter .proj-badge { min-width: 16px; height: 16px; font-size: 12px; line-height: 16px; border-radius: 4px; }
 
+/* The header's icon (ProjectIcon.tsx: IconButton): a click gives the folder its next icon, a right
+   click opens this picker: the icons found, an image of your own, every emoji. */
+.head-icon { position: relative; }
+.head-icon-face { display: flex; border-radius: 8px; }
+.head-icon-face:hover { background: rgba(127, 127, 127, .12); }
+.icon-picker { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 332px; max-width: calc(100vw - 16px); box-sizing: border-box; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); padding: 6px; cursor: default; }
+.icon-picker-head { padding: 2px 4px 6px; font-size: calc(11.5px * var(--fs, 1)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 0 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.icon-options button { position: relative; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 4px; border: none; background: none; border-radius: 8px; line-height: 1; }
+.icon-options button:hover { background: rgba(127, 127, 127, .15); }
+.icon-options button.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.icon-options img { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; }
+.icon-option-emoji { font-size: 26px; }
+.icon-option-auto { position: absolute; left: 0; right: 0; bottom: -1px; font-size: 8.5px; line-height: 1; text-align: center; color: var(--muted); }
+.icon-options .icon-option-upload { width: auto; padding: 4px 10px; font-size: calc(12px * var(--fs, 1)); color: var(--fg, inherit); border: 1px dashed var(--line); }
+.emoji-picker.inline { position: static; width: auto; max-width: none; border: none; box-shadow: none; padding: 0; background: none; }
+
 /* A folder's project icon in the folder picker (ProjectIcon.tsx: DirIcon), or the folder glyph. */
 .dir-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; vertical-align: -2px; line-height: 1; }
 .dir-icon img { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; }

@@ -9,6 +9,7 @@ import { api, changed, machineOf, media, state, useStore } from '../store.ts'
 import { fatigue, uploadImage } from '../util.ts'
 import { badgeOf, Mascot } from './Mascot.tsx'
 import { FolderIcon } from './Icons.tsx'
+import { EmojiPicker } from './EmojiPicker.tsx'
 
 // Each folder's icon URL (null: none), by machine, folder and quick; asked of the server in batches.
 // quick: the folder picker's rows (a shorter walk on the server, and never a new emoji).
@@ -130,3 +131,89 @@ export function iconItems(s: SessionMeta): { label: string; run(): unknown }[] {
   ]
 }
 
+
+// The icon in a session's header. A click gives the folder its next icon: what it wears by itself,
+// the other images found in it, its emoji, the critter (server/projecticons.ts: iconOptions). A right
+// click opens a picker with all of these, an image of your own, and every emoji.
+type Option = { icon: string | null; show: Icon; label: string }
+const options = new Map<string, { at: number; list: Promise<Option[]> }>()
+function optionsOf(machine: string, cwd: string): Promise<Option[]> {
+  const key = JSON.stringify([machine, cwd])
+  const hit = options.get(key)
+  if (hit && Date.now() - hit.at < 30_000) return hit.list
+  const list = api<Option[]>(`/api/project-icon-options?cwd=${encodeURIComponent(cwd)}`, 'GET', undefined, machine)
+  options.set(key, { at: Date.now(), list })
+  list.catch(() => options.delete(key))
+  return list
+}
+
+export function IconButton({ s, onPointerDown, children }: { s: SessionMeta; onPointerDown?(e: React.PointerEvent): void; children(open: boolean): React.ReactNode }) {
+  const st = useStore()
+  const machine = machineOf(s.id)
+  const [open, setOpen] = useState(false)
+  const [list, setList] = useState<Option[]>([])
+  const box = useRef<HTMLSpanElement>(null)
+  const down = useRef<[number, number]>([0, 0])
+  // What the last click set, until the settings say so too: fast clicks each go one further.
+  const last = useRef<{ icon: string | null; at: number } | null>(null)
+  const set = st.machines[machine]?.settings?.projectIcons?.[s.cwd] ?? null
+  const now = last.current && Date.now() - last.current.at < 3000 ? last.current.icon : set
+  const put = (icon: string | null) => {
+    last.current = { icon, at: Date.now() }
+    return api('/api/project-icons', 'PUT', { cwd: s.cwd, icon }, machine)
+  }
+  // One of your own (an image, an emoji) joins the cycle, so the options are asked for again.
+  const own = async (icon: string) => { await put(icon); options.delete(JSON.stringify([machine, s.cwd])); setOpen(false) }
+  const next = async (e: React.MouseEvent) => {
+    // The end of a drag to a group is not a click.
+    if (open || Math.hypot(e.clientX - down.current[0], e.clientY - down.current[1]) > 5) return
+    const all = await optionsOf(machine, s.cwd).catch(() => [] as Option[])
+    if (all.length < 2) return
+    void put(all[(all.findIndex((o) => o.icon === now) + 1) % all.length].icon)
+  }
+  useEffect(() => {
+    if (!open) return
+    void optionsOf(machine, s.cwd).then(setList, () => setList([]))
+    // The icon's tip would cover the picker: tooltip.ts keeps it in data-tip, and hides it on a scroll.
+    box.current?.querySelectorAll('[data-tip]').forEach((el) => el.removeAttribute('data-tip'))
+    document.dispatchEvent(new Event('scroll'))
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', out)
+    document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', key) }
+  }, [open, machine, s.cwd])
+  const upload = () => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/*'
+    input.onchange = async () => {
+      const f = input.files?.[0]
+      if (f) await own((await uploadImage(f, machine)).url)
+    }
+    input.click()
+  }
+  return (
+    <span className="head-critter head-icon" ref={box}>
+      <span className="head-icon-face" onPointerDown={(e) => { down.current = [e.clientX, e.clientY]; onPointerDown?.(e) }} onClick={next}
+        onContextMenu={(e) => { e.preventDefault(); setOpen((o) => !o) }}>{children(open)}</span>
+      {open && (
+        <div className="icon-picker" role="dialog" aria-label="Icon for this folder">
+          <div className="icon-picker-head">Icon for <b>{s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd}</b> and the folders in it</div>
+          <div className="icon-options">
+            {list.map((o) => (
+              <button key={o.icon ?? ''} className={o.icon === now ? 'on' : ''} data-tip={o.label} onClick={() => { void put(o.icon); setOpen(false) }}>
+                {o.show && 'url' in o.show ? <img src={media(o.show.url, machine)} alt={o.label} draggable={false} />
+                  : o.show ? <span className="icon-option-emoji">{o.show.emoji}</span>
+                  : <Mascot status="idle" look={s.look} fatigue={0} size={26} />}
+                {o.icon === null && <span className="icon-option-auto">auto</span>}
+              </button>
+            ))}
+            <button className="icon-option-upload" onClick={upload}>Your image…</button>
+          </div>
+          <EmojiPicker inline onPick={(e) => void own(e)} onClose={() => setOpen(false)} />
+        </div>
+      )}
+    </span>
+  )
+}
