@@ -502,8 +502,9 @@ function hiddenFor(s: Session, parts: Part[]): { hidden?: string; tasks?: string
   const out: string[] = []
   if (status) out.push(status)
   if (s.meta.movedFrom) {
-    out.push(`[Codinger] This session moved, as you asked with move_to_folder. Your working directory is now ${s.meta.cwd}; it was ${s.meta.movedFrom}. Your notes file is now ${notesPath(s.meta)}.`)
+    out.push(`[Codinger] This session moved, ${s.meta.movedByUser ? 'because the user moved it in the sidebar' : 'as you asked with move_to_folder'}. Your working directory is now ${s.meta.cwd}; it was ${s.meta.movedFrom}. Your notes file is now ${notesPath(s.meta)}.`)
     delete s.meta.movedFrom
+    delete s.meta.movedByUser
     metaChanged()
   }
   // An item marked critical that this message does not answer stays open for the user: Claude hears so.
@@ -769,13 +770,14 @@ function mcpTool(id: string): Tool {
 }
 
 // A session takes its conversation and its notes to another folder. Its tasks stay where they run.
-function moveSession(s: Session, cwd: string) {
+function moveSession(s: Session, cwd: string, byUser = false) {
   const m = s.meta, from = m.cwd, notes = notesPath(m)
   try {
     if (m.started) moveTranscript(m.claudeSessionId, cwd)
   } catch (e) { return s.notice(`Could not move to ${cwd}: ${(e as Error).message}`, 'error') }
   m.cwd = cwd
   m.movedFrom ??= from
+  if (byUser) m.movedByUser = true
   try {
     if (fs.existsSync(notes) && !fs.existsSync(notesPath(m))) { notesDir(m); fs.copyFileSync(notes, notesPath(m)); fs.rmSync(notes) }
   } catch { /* the notes stay in the old folder */ }
@@ -1711,6 +1713,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
         for (const c of sessions.values()) if (c.meta.parentId === m.id && c.meta.group === from) move(c.meta)
       }
       move(s.meta)
+    }
+    // To another folder, from the sidebar's menu: at once, or when its turn ends (as move_to_folder).
+    if (typeof body.cwd === 'string' && s.meta.kind === 'worker') {
+      const cwd = path.resolve(expandHome(body.cwd.trim()))
+      if (!body.cwd.trim() || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new HttpError(400, `Not a directory: ${body.cwd.trim() || '(empty)'}`)
+      if (cwd !== path.resolve(s.meta.cwd)) s.whenAtRest(() => moveSession(s, cwd, true))
     }
     if (typeof body.starred === 'boolean' && s.meta.kind === 'worker') s.meta.starred = body.starred || undefined
     if (typeof body.archived === 'boolean' && s.meta.kind === 'worker') { s.meta.archived = body.archived; s.meta.dropped = undefined; if (body.archived) s.stop() }

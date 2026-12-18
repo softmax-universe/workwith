@@ -16,7 +16,7 @@ import { SettingsDialog } from './SettingsDialog.tsx'
 import { cacheOf, minutes, spendOf, useNow, usd } from '../cache.ts'
 import { CostBanner } from './CostPanel.tsx'
 import type { Page } from './SettingsDialog.tsx'
-import { shortPath } from './DirPicker.tsx'
+import { DirPicker, shortPath } from './DirPicker.tsx'
 import { NEEDS_YOU } from '../favicon.tsx'
 
 // A session that stopped with an error, or that left an item marked critical: shown in red.
@@ -210,7 +210,8 @@ export function Sidebar({ width }: { width: number }) {
       .then((meta) => { const id = globalId(LOCAL, meta.id); setComposer(id, { text: '' }); select(id) })
       .catch(() => { state.error = null; setNewIn(n) })
   }
-  const openNew = () => newSession({ cwd: '', machine: tab === 'local' ? LOCAL : others[0]?.name })
+  // With the sidebar on one folder, a new session starts there.
+  const openNew = () => newSession({ cwd: tab === 'local' && !st.showArchived ? st.sideFolder : '', machine: tab === 'local' ? LOCAL : others[0]?.name })
   // ⌘⌥N (Ctrl+Alt+N off a Mac) does what the New session button does; the browser keeps ⌘N and ⌘T.
   // By e.code: with ⌥ a Mac gives a dead key for N.
   const hotNew = useRef(openNew)
@@ -251,6 +252,7 @@ export function Sidebar({ width }: { width: number }) {
           })}
         </div>
       )}
+      {!st.showArchived && <FolderFilter machines={tab === 'local' ? [LOCAL] : others.map((m) => m.name)} />}
       {/* The archived view: its banner, and a filter by folder that stays above the list. */}
       {st.showArchived && <>
         <div className="archive-banner"><ArchiveIcon size={13} /> Archived sessions<button className="icon-btn" title="Back to active sessions" onClick={() => showArchive(false)}><XIcon size={12} /></button></div>
@@ -321,6 +323,7 @@ export function Sidebar({ width }: { width: number }) {
       {st.settingsPage && <SettingsDialog onClose={() => { state.settingsPage = null; changed() }} />}
       {tasks && <TasksDialog onClose={() => setTasks(false)} />}
       {menu && <CtxMenu at={menu} onClose={() => setMenu(null)} />}
+      {moving && <MoveDialog s={moving} onClose={() => { moving = null; changed() }} />}
     </aside>
   )
 }
@@ -441,6 +444,73 @@ function ArchiveFilter({ machines }: { machines: string[] }) {
   )
 }
 
+// The filter by folder of the active view: a menu of the folders that have sessions, each with
+// how many. With a folder picked, the sidebar shows only the sessions in it, and the groups
+// with none of them do not show. It takes no room until sessions are in two folders or more.
+const showFolder = (cwd: string) => { state.sideFolder = cwd; changed() }
+function FolderFilter({ machines }: { machines: string[] }) {
+  const st = useStore()
+  const folders = new Map<string, { cwd: string; path: string; n: number }>()
+  for (const machine of machines) for (const s of st.machines[machine]?.sessions ?? []) {
+    if (s.kind !== 'worker' || s.archived) continue
+    const f = folders.get(s.cwd) ?? { cwd: s.cwd, path: shortPath(s.cwd, machine), n: 0 }
+    folders.set(s.cwd, { ...f, n: f.n + 1 })
+  }
+  const on = st.sideFolder
+  if (!on && folders.size < 2) return null
+  if (on && !folders.has(on)) folders.set(on, { cwd: on, path: shortPath(on), n: 0 })
+  // Two folders with the same name show their paths.
+  const names = [...folders.values()].map((f) => nameOf(f.path))
+  const label = (f: { path: string }) => names.filter((n) => n === nameOf(f.path)).length > 1 ? f.path : nameOf(f.path)
+  const list = [...folders.values()].sort((a, b) => nameOf(a.path).localeCompare(nameOf(b.path)) || a.path.localeCompare(b.path))
+  return (
+    <div className={`folder-filter${on ? ' on' : ''}`}>
+      <select value={on} data-pid="folder-filter" aria-label="Show only the sessions in a folder" title={on ? shortPath(on) : 'Show only the sessions in one folder'} onChange={(e) => showFolder(e.target.value)}>
+        <option value="">All folders</option>
+        {list.map((f) => <option key={f.cwd} value={f.cwd}>{label(f)} ({f.n})</option>)}
+      </select>
+      {on && <button className="icon-btn" title="Show all folders" data-pid="folder-filter-clear" onClick={() => showFolder('')}><XIcon size={12} /></button>}
+    </div>
+  )
+}
+
+// A session you move to another folder from its menu: its conversation and its notes go with
+// it (the server does what move_to_folder does), at once, or when its turn ends.
+let moving: SessionMeta | null = null
+function MoveDialog({ s, onClose }: { s: SessionMeta; onClose(): void }) {
+  const machine = machineOf(s.id)
+  const [cwd, setCwd] = useState(shortPath(s.cwd, machine))
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const same = !cwd.trim() || cwd.trim() === s.cwd || cwd.trim() === shortPath(s.cwd, machine)
+  const move = async () => {
+    setBusy(true)
+    try {
+      await api(`/api/sessions/${s.id}`, 'PATCH', { cwd: cwd.trim() }, machine)
+      onClose()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+      state.error = null
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="modal-back top" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <form className="modal" data-pid="move-dialog" onSubmit={(e) => { e.preventDefault(); if (!same) void move() }}>
+        <h2>Move “{s.title}” to a folder</h2>
+        <div className="field">Folder
+          <DirPicker value={cwd} onChange={setCwd} machine={machine} autoFocus />
+        </div>
+        <div className="muted">The conversation and the notes go with the session. Its files and its tasks stay where they are.{s.status === 'working' ? ' It moves when its turn ends.' : ''}</div>
+        {err && <div className="notice error">{err}</div>}
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary" disabled={busy || same}>{busy ? 'Moving…' : 'Move'}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 // A machine's icon: laptop or desktop, and what it runs.
 const OS: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
 function DeviceIcon({ m, tip = true }: { m: Machine; tip?: boolean }) {
@@ -551,7 +621,9 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
   const q = st.showArchived ? st.archiveQuery.trim().toLowerCase() : ''
   const byDir = st.showArchived && st.archiveByFolder
   const mineOnly = !st.showArchived && st.sideMine && !!st.me
-  const all0 = (m?.sessions ?? []).filter((s) => s.kind === 'worker' && s.archived === st.showArchived && (!mineOnly || wroteIn(s, st.me)))
+  // Active: only the sessions in the folder you picked (FolderFilter), if you picked one.
+  const dir = st.showArchived ? '' : st.sideFolder
+  const all0 = (m?.sessions ?? []).filter((s) => s.kind === 'worker' && s.archived === st.showArchived && (!mineOnly || wroteIn(s, st.me)) && (!dir || s.cwd === dir))
   // Dropped for now: out of the groups, into the Overhang at the bottom (the archive shows them as it shows any).
   const overhang = st.showArchived ? [] : all0.filter((s) => s.dropped).sort((a, b) => b.lastActivity - a.lastActivity)
   const shown = st.showArchived ? all0 : all0.filter((s) => !s.dropped)
@@ -571,7 +643,7 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
       .sort((a, b) => Math.max(...b.list.map((s) => s.createdAt)) - Math.max(...a.list.map((s) => s.createdAt)))
     : [...groups, ...(loose.length ? [{ id: NONE, name: 'No group' }] : [])]
       .map((g) => ({ g, list: workers.filter((s) => gid(s) === g.id) }))
-      .filter(({ list }) => list.length || !st.showArchived)
+      .filter(({ list }) => list.length || (!st.showArchived && !dir))
   const all = st.sideAll || st.showArchived || mineOnly
   const { start, sortable, over } = useDragSort((key, ids) => {
     if (!m) return
@@ -595,6 +667,7 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
     { label: 'Rename', run: () => { naming = g.id; changed() } },
     { label: 'Delete group', run: () => saveGroups(machine, groups.filter((x) => x.id !== g.id)) },
   ])
+  if (dir && !sections.length && !overhang.length) return <div className="muted pad" data-pid="folder-filter-empty">No session in {nameOf(dir)}. <button className="link" onClick={() => showFolder('')}>Show all folders</button></div>
   if (!sections.length && !overhang.length) return q && (m?.sessions ?? []).some((s) => s.kind === 'worker' && s.archived) ? <div className="muted pad">No folder or session matches “{st.archiveQuery.trim()}”.</div> : null
   const dropOn = (g: string) => over === g || (headOver?.machine === machine && headOver.group === g)
   return <div className="groups" data-machine={machine}>{sections.map(({ g, list }) => {
@@ -616,7 +689,7 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
       const b = sortable(key, x.id)
       return (
         <div key={x.id} {...b} className={`branch${b.className}`}>
-          <Row s={x} depth={depth} active={st.selected === x.id} folder={!byDir} onPointerDown={(e) => start(e, key, x.id, byDir ? undefined : g.id)} onMenu={onMenu} />
+          <Row s={x} depth={depth} active={st.selected === x.id} folder={!byDir && !dir} onPointerDown={(e) => start(e, key, x.id, byDir ? undefined : g.id)} onMenu={onMenu} />
           {kids(x.id).map((k) => branch(k, depth + 1))}
         </div>
       )
@@ -660,7 +733,7 @@ function MachineTree({ machine, onNew, onMenu }: { machine: string; onNew(cwd: s
       </div>
     )
   })}
-    {!st.showArchived && <div data-group="+" className={`new-group${dropOn('+') ? ' drop' : ''}`} role="button" onClick={() => newGroup(machine)}>+ New group</div>}
+    {!st.showArchived && !dir && <div data-group="+" className={`new-group${dropOn('+') ? ' drop' : ''}`} role="button" onClick={() => newGroup(machine)}>+ New group</div>}
     {overhang.length > 0 && <Overhang machine={machine} list={overhang} onMenu={onMenu} />}
   </div>
 }
@@ -737,7 +810,12 @@ function rowItems(s: SessionMeta): MenuItem[] {
   const groups = groupsOf(machine).filter((g) => g.id !== s.group)
   const star: MenuItem = { label: s.starred ? 'Remove star' : 'Star', run: () => api(`/api/sessions/${s.id}`, 'PATCH', { starred: !s.starred }) }
   const drop: MenuItem[] = s.archived ? [] : [{ label: s.dropped ? 'Pick up again' : 'Drop for now', run: () => api(`/api/sessions/${s.id}`, 'PATCH', { dropped: !s.dropped }) }]
-  return [read, star, ...drop, ...(machine === LOCAL ? ['line' as const, ...iconItems(s)] : []), 'line', { head: 'Move to' },
+  // Only this session's folder in the sidebar, or all again; and the session itself to another folder.
+  const only: MenuItem = state.sideFolder === s.cwd
+    ? { label: 'Show all folders', run: () => showFolder('') }
+    : { label: `Show only ${nameOf(s.cwd)}`, run: () => showFolder(s.cwd) }
+  const folder: MenuItem[] = s.archived ? [] : [only, { label: 'Move to folder…', run: () => { moving = s; changed() } }]
+  return [read, star, ...drop, ...(folder.length ? ['line' as const, ...folder] : []), ...(machine === LOCAL ? ['line' as const, ...iconItems(s)] : []), 'line', { head: 'Move to' },
     ...groups.map((g) => ({ label: g.name, run: () => moveToGroup(s, g.id) })),
     { label: 'New group', run: () => moveToGroup(s, newGroup(machine)) },
     ...(s.group && groupsOf(machine).some((g) => g.id === s.group) ? [{ label: 'No group', run: () => moveToGroup(s, NONE) }] : []),

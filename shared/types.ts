@@ -68,6 +68,7 @@ export type SessionMeta = {
   titleBefore?: string
   titleUndone?: string
   movedFrom?: string      // the folder it left with move_to_folder, until its agent has heard
+  movedByUser?: boolean   // that move was yours, from the sidebar's menu, not the agent's
   order?: number          // its place among its siblings in the sidebar, once dragged there
   group?: string          // the sidebar group you put it in (Settings.groups); a child starts in its parent's
   // The prompt cache: when the last API call started (at the latest), and its TTL (ms). See shared/cache.ts.
