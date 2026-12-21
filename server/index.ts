@@ -31,6 +31,8 @@ import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
 import { keepListenIn, listenStatus, setTarget, hears, workerSeen, sentTo, knocked, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
 import { autoTurnDue, cleanAuto } from '../shared/listen.ts'
+import type { PreviewTarget } from '../shared/artifacts.ts'
+import { clearScreen, followScreen, hasScreen, putOnScreen, roomHeard, roomText, screenPrompt, screenState, stagePage, startScreen } from './screen.ts'
 import { canShare, sharePort, startPortShares } from './ports.ts'
 import { allTasks, endText, logPath, markTold, readLog, removeTask, searchLog, startTask, startTasks, statusLine, stopTask, taskOf } from './tasks.ts'
 import type { Task, TaskNotify } from '../shared/types.ts'
@@ -225,6 +227,7 @@ function broadcast(msg: ServerMsg) {
 }
 const broadcastListen = () => broadcast({ type: 'listen', listen: listenStatus() })
 keepListenIn(path.join(DATA, 'listen.json'))
+startScreen({ file: path.join(DATA, 'screen.json'), profile: path.join(DATA, 'screen-profile'), on: () => !!settings.screen })
 let metaTimer: NodeJS.Timeout | null = null
 function metaChanged() {
   saveSessions(metas)
@@ -308,13 +311,13 @@ function launchFor(meta: SessionMeta): () => Launch {
         '--mcp-config', JSON.stringify({ mcpServers: { codinger: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/look/${meta.id}` } } }),
         // Started with your MCP servers off: only Codinger's, until one is turned on (server/mcpservers.ts).
         ...(meta.mcp ? ['--strict-mcp-config'] : []),
-        '--allowedTools', `mcp__codinger__set_look,mcp__codinger__set_title,mcp__codinger__claim_changes,mcp__codinger__start_task,mcp__codinger__stop_task,mcp__codinger__list_tasks,mcp__codinger__show_artifact,mcp__codinger__show_file,mcp__codinger__file_issue,${MAIL_TOOLS.map((t) => `mcp__codinger__${t}`).join(',')}${settings.estimates !== false ? ESTIMATE_TOOLS.map((t) => `,mcp__codinger__${t}`).join('') : ''}${meta.mcp && settings.mcpClaude !== false ? ',mcp__codinger__use_mcp_server' : ''}`,
+        '--allowedTools', `mcp__codinger__set_look,mcp__codinger__set_title,mcp__codinger__claim_changes,mcp__codinger__start_task,mcp__codinger__stop_task,mcp__codinger__list_tasks,mcp__codinger__show_artifact,mcp__codinger__show_file,mcp__codinger__file_issue,${hasScreen() ? 'mcp__codinger__show_on_screen,' : ''}${MAIL_TOOLS.map((t) => `mcp__codinger__${t}`).join(',')}${settings.estimates !== false ? ESTIMATE_TOOLS.map((t) => `,mcp__codinger__${t}`).join('') : ''}${meta.mcp && settings.mcpClaude !== false ? ',mcp__codinger__use_mcp_server' : ''}`,
         // Agents ask with <ask> cards. The permission card cannot send answers to this tool, so an Allow would give the agent no answer.
         '--disallowedTools', NO_SHELL ? 'AskUserQuestion,Bash,mcp__codinger__start_task' : 'AskUserQuestion',
         // Artifacts live in one folder for every session (server/artifacts.ts).
         '--add-dir', ARTIFACTS,
       ],
-      prompt: WORKER_PROMPT + (settings.estimates !== false ? estimatesPrompt() : '') + lookPrompt(meta.look) + titlePrompt(meta) + mcpPrompt(meta) + artifactsPrompt() + agentStatusPrompt() + (PROXIED || remoteStatus().linked ? remotePrompt(`${BASE}/_artifacts`, canShare()) : '') + (notes ? workerNotesPrompt(notesFile(meta.id)) : '') + (settings.issues?.repo ? issuesPrompt() : '') + agentsPrompt(),
+      prompt: WORKER_PROMPT + (settings.estimates !== false ? estimatesPrompt() : '') + lookPrompt(meta.look) + titlePrompt(meta) + mcpPrompt(meta) + artifactsPrompt() + (hasScreen() ? screenPrompt() : '') + agentStatusPrompt() + (PROXIED || remoteStatus().linked ? remotePrompt(`${BASE}/_artifacts`, canShare()) : '') + (notes ? workerNotesPrompt(notesFile(meta.id)) : '') + (settings.issues?.repo ? issuesPrompt() : '') + agentsPrompt(),
     }
   }
   return () => ({
@@ -967,6 +970,45 @@ function artifactTool(id: string): Tool {
   }
 }
 
+// ---- the screen of this machine (server/screen.ts) ----
+
+// The stage's address on this machine, where its browser opens it.
+const STAGE_URL = `http://127.0.0.1:${PORT}${BASE}/screen`
+
+// What to put on the screen, from a request or a tool call: an artifact (a version of it), or a
+// page that a server on this machine serves.
+function screenTarget(o: any): { target: PreviewTarget; title: string } | string {
+  if (o?.url) {
+    let u: URL
+    try { u = new URL(String(o.url)) } catch { return 'Give a full address, like http://localhost:5173/.' }
+    if (!/^https?:$/.test(u.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return 'Only an artifact, or a page on this machine (localhost), goes on the screen.'
+    return { target: { url: u.href }, title: u.host + (u.pathname === '/' ? '' : u.pathname) }
+  }
+  const name = String(o?.artifact ?? o?.name ?? '').trim()
+  const bad = checkArtifact(name)
+  if (bad) return bad
+  const a = listArtifacts().find((x) => x.name === name)
+  const v = Number(o?.v) || undefined
+  if (v && !a?.versions?.some((x) => x.n === v)) return `"${name}" has no version ${v}.`
+  return { target: { artifact: name, ...(v && v !== a?.latest ? { v } : {}) }, title: a?.title ?? name }
+}
+
+function screenTool(id: string): Tool {
+  return {
+    name: 'show_on_screen',
+    description: 'Put a page on the screen of this machine, which the people in the room see: an artifact (name) or a page that a server on this machine serves (url), full screen. off: true takes it down. With no arguments: what the screen shows now, and the signs that someone is in the room.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The artifact\'s folder name' }, url: { type: 'string', description: 'Instead: http://localhost:<port>/...' }, off: { type: 'boolean', description: 'Take down what the screen shows' } } },
+    run: async (args) => {
+      if (args?.off) { clearScreen(); return 'The screen shows nothing from this desk now.' }
+      if (!args?.name && !args?.url) return roomText()
+      const t = screenTarget(args)
+      if (typeof t === 'string') return t
+      const r = await putOnScreen({ ...t, by: get(id).meta.title, at: Date.now() }, STAGE_URL)
+      return `${r.text} ${roomText()}`
+    },
+  }
+}
+
 // ---- what a session spent, for its own estimates (server/spend.ts) ----
 
 function spendTool(id: string): Tool {
@@ -1325,7 +1367,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       const s = sessions.get(String(body.target ?? ''))
       if (!s) throw new HttpError(404, 'No such session')
       const segs = cleanSegments(body.segments), ok = segs.filter((seg) => hears(s.meta, seg.t0))
-      for (const seg of ok) s.speech(seg)
+      for (const seg of ok) { s.speech(seg); roomHeard(seg.t1) }
       if (ok.length) { sentTo(s.meta.id, from); broadcastListen() }
       listenAutoTurn(s)
       return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, plugged: !!s.meta.plugged })
@@ -1339,6 +1381,17 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     if (id && !b && method === 'DELETE') { removeTask(id); return send(res, 200, { ok: true }) }
   }
   if (a === 'images' && method === 'POST') return send(res, 200, saveImage(String((await json(req)).dataUrl ?? '')))
+  if (a === 'screen') {
+    if (id === 'events' && method === 'GET') return followScreen(req, res, artifactsPort)
+    if (!id && method === 'GET') return send(res, 200, screenState())
+    if (!id && method === 'DELETE') { clearScreen(); return send(res, 200, screenState()) }
+    if (!id && method === 'POST') {
+      const t = screenTarget(await json(req))
+      if (typeof t === 'string') throw new HttpError(400, t)
+      const r = await putOnScreen({ ...t, by: personOf(req)?.name, at: Date.now() }, STAGE_URL)
+      return send(res, 200, { ...screenState(), ok: r.ok, text: r.text })
+    }
+  }
   if (a === 'artifacts') {
     if (!id && method === 'GET') return send(res, 200, artifactsMsg())
     if (id && b === 'publish' && method === 'POST') {
@@ -1448,6 +1501,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       ...(typeof body.notes === 'boolean' ? { notes: body.notes } : {}),
       ...(typeof body.estimates === 'boolean' ? { estimates: body.estimates } : {}),
       ...(typeof body.listen === 'boolean' ? { listen: body.listen } : {}),
+      ...(typeof body.screen === 'boolean' ? { screen: body.screen } : {}),
       ...(Number.isFinite(body.keepWarmHours) && body.keepWarmHours >= 0 ? { keepWarmHours: Math.min(48, body.keepWarmHours) } : {}),
       ...(Number.isFinite(body.keepWarmMax) && body.keepWarmMax > 0 ? { keepWarmMax: Math.round(body.keepWarmMax) } : {}),
       ...(Number.isFinite(body.keepWarmUsage) && body.keepWarmUsage > 0 ? { keepWarmUsage: Math.min(100, body.keepWarmUsage) } : {}),
@@ -2094,11 +2148,12 @@ const server = http.createServer(async (req, res) => {
       return await handleMcp(req, res, lead ? [...tools, lookTool(lead.meta.id)] : tools)
     }
     const look = url.pathname.startsWith(`/mcp/${MCP_TOKEN}/look/`) && url.pathname.split('/').pop()
-    if (look && sessions.has(look)) return await handleMcp(req, res, [lookTool(look), titleTool(look), moveTool(look), claimTool(look), mcpTool(look), artifactTool(look), fileTool(look), ...(settings.estimates !== false ? [spendTool(look), ...estimateTools(look, () => get(look).meta)] : []), ...taskTools(look), ...mailTools(look), ...askTools(look), ...(settings.issues?.repo ? [issueTool(look)] : [])])
+    if (look && sessions.has(look)) return await handleMcp(req, res, [lookTool(look), titleTool(look), moveTool(look), claimTool(look), mcpTool(look), artifactTool(look), ...(hasScreen() ? [screenTool(look)] : []), fileTool(look), ...(settings.estimates !== false ? [spendTool(look), ...estimateTools(look, () => get(look).meta)] : []), ...taskTools(look), ...mailTools(look), ...askTools(look), ...(settings.issues?.repo ? [issueTool(look)] : [])])
     // The web UI asks this first; here it is a machine's own page.
     if (url.pathname === '/_remote/whoami') return send(res, 200, { web: false })
     if (url.pathname.startsWith('/api/remote/m/') || url.pathname.startsWith('/api/remote/machines') || /^\/api\/remote\/push\/(key|subscribe|unsubscribe)$/.test(url.pathname)) return await remoteProxy(req, res, url)
     if (url.pathname.startsWith('/api/')) return await api(req, res, url)
+    if (url.pathname === '/screen') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(stagePage(BASE)); return }
     if (serveAgent(url.pathname, res)) return
     if (vite) return vite.middlewares(req, res)
     if (req.headers['x-codinger-remote']) serveStatic(url.pathname, res, `/m/${remoteName()}`)

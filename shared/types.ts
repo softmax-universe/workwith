@@ -285,6 +285,10 @@ export type Settings = {
   // Listen (server/listen.ts): a listener on a machine in the room transcribes speech into
   // the session you choose (docs/listener.md: how to build one). Off unless set.
   listen?: boolean
+  // The screen in the room (server/screen.ts): this desk is on a shared machine whose screen
+  // the people near it see. An artifact gets a button that puts it up there, and sessions the
+  // show_on_screen tool. Off unless set.
+  screen?: boolean
   issues?: {
     repo: string; loop?: boolean; owners?: string[]; codeRepo?: string; checkout?: string
     dailyPushes?: number; issueUsd?: number; maxDiff?: number; parallel?: number

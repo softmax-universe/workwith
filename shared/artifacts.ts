@@ -44,3 +44,20 @@ export type PreviewTarget = { artifact: string; v?: number } | { url: string }
 
 // The Prolifica account Codinger publishes with, once connected.
 export type ProlificaState = { handle: string | null; origin: string } | null
+
+// The screen of the desk's machine (server/screen.ts).
+// What the screen shows: by: who put it there (a person, or a session's title).
+export type ScreenShow = { target: PreviewTarget; title: string; by?: string; at: number }
+export type ScreenState = {
+  // A screen is plugged in, or a stage is open somewhere.
+  screen: boolean
+  name?: string
+  // Signs of someone at the machine: the lock, and seconds since the keyboard or the mouse moved.
+  locked?: boolean
+  idle?: number
+  // When the listener last heard speech in the room (ms since 1970).
+  heard?: number
+  showing: ScreenShow | null
+  // Stages that follow the desk now.
+  stages: number
+}

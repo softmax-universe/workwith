@@ -1494,6 +1494,9 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 .artifact-top .version-picker .picker-btn { border-color: transparent; background: none; color: var(--muted); }
 .artifact-top .picker-btn:hover, .artifact-top .picker-btn.on { background: rgba(127, 127, 127, .15); color: var(--text); }
 .artifact-top .version-picker .picker-menu { left: auto; right: 0; }
+/* Put up on the screen (Artifacts.tsx, ScreenControl): what happened shows under the button for a while. */
+.screen-control { position: relative; display: inline-flex; }
+.screen-note { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; width: max-content; max-width: 280px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0, 0, 0, .15); }
 .artifact-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
 .picker-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 9px; }
 .picker-btn.on { background: rgba(127, 127, 127, .15); }

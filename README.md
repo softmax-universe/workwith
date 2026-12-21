@@ -253,6 +253,27 @@ many minutes or words). Codinger does not record: a listener of yours does,
 a program on a computer with a microphone. [docs/listener.md](docs/listener.md) says what it
 must do.
 
+## The screen in the room
+
+A desk on a shared computer with a screen (a Mac Mini on the wall of a meeting room) can show
+a page there while you work from your own laptop. Turn it on in Settings, **A shared machine
+with a screen in the room** (`"screen": true`); it is off by default, as a laptop has a screen
+too. The screen button on an artifact, next to
+**Open in a new tab**, puts it up full screen; press it again to take it down. The button
+shows only when the machine has a screen plugged in, and not in a browser on the machine
+itself.
+
+Sessions on such a desk get a `show_on_screen` tool and are told when to use it: when the
+people in the room will want to look at a result together. With no arguments the tool gives
+the signs that someone is in the room: speech the listener heard, keyboard or mouse input,
+and the lock of the screen.
+
+The screen shows a page of the desk, `/screen`, in a window of Chrome, Edge or Brave with a
+profile of its own (`screen-profile` in the data folder); without one of them, in the default
+browser, not full screen. That page open in any other browser that reaches the desk (a TV's)
+is a screen too. A locked screen shows nothing: the desk says so and can't unlock it.
+`CODINGER_SCREEN=1` says there is a screen when the machine does not find it. The code is in `server/screen.ts`.
+
 ## Where things live
 
 `~/.codinger/` (override with `CODINGER_HOME`): `AGENTS.md`, `sessions.json`, one append-only

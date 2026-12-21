@@ -150,6 +150,10 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
                 <input type="checkbox" checked={st.settings.estimates !== false} onChange={(e) => void api('/api/settings', 'PUT', { estimates: e.target.checked })} />
                 Estimates in agent time and cost, measured against the work
               </label>
+              <label className="settings-check" data-tip="For a desk on a computer in a room, like a Mac Mini with a screen on the wall: an artifact gets a button that puts it up on that screen, full screen, and new sessions can put a result up themselves when people are in the room. It works only while a screen is plugged in. Leave it off on your own laptop.">
+                <input type="checkbox" checked={!!st.settings.screen} onChange={(e) => void api('/api/settings', 'PUT', { screen: e.target.checked })} />
+                A shared machine with a screen in the room
+              </label>
             </div>
             <div className="settings-group">
               <h3 className="cost-h">Prompt cache and notes</h3>

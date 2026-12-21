@@ -4,11 +4,11 @@
 // a server on another port, so their scripts never share Codinger's origin.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Artifact, ArtifactTouch, PreviewTarget, Visibility } from '../../../shared/artifacts.ts'
+import type { Artifact, ArtifactTouch, PreviewTarget, ScreenState, Visibility } from '../../../shared/artifacts.ts'
 import type { Block, Event } from '../../../shared/types.ts'
 import { api, artifactsBase, changed, revealEvent, setPanel, state, useStore } from '../store.ts'
 import { timeAgo } from '../util.ts'
-import { BackIcon, ChevronIcon, CommentIcon, MoreIcon, OpenIcon, XIcon } from './Icons.tsx'
+import { BackIcon, ChevronIcon, CommentIcon, MoreIcon, OpenIcon, ScreenIcon, XIcon } from './Icons.tsx'
 import { Splitter, useWidth } from './Splitter.tsx'
 import { ArtifactNotes } from './ArtifactNotes.tsx'
 
@@ -225,6 +225,44 @@ function Picker<T>({ value, choices, onPick, label, className }: { value: T; cho
   )
 }
 
+// Put up on the screen: on a desk whose machine has a screen (a shared computer in a room,
+// server/screen.ts), show this page there, full screen, for the people in the room. Pressed
+// again, it comes down. Not in a browser on the machine itself, whose screen you look at, unless
+// something is up to take down.
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/
+function ScreenControl({ target }: { target: PreviewTarget }) {
+  const [s, setS] = useState<ScreenState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  useEffect(() => {
+    const load = () => { if (!document.hidden) api<ScreenState>('/api/screen', 'GET').then(setS, () => {}) }
+    load()
+    const t = setInterval(load, 20_000)
+    return () => clearInterval(t)
+  }, [])
+  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 8000); return () => clearTimeout(t) }, [note])
+  if (!s?.screen || (LOOPBACK.test(location.hostname) && !s.showing)) return null
+  const up = s.showing?.target
+  const on = !!up && ('url' in target ? 'url' in up && up.url === target.url : 'artifact' in up && up.artifact === target.artifact && (up.v ?? 0) === (target.v ?? 0))
+  const press = async () => {
+    setBusy(true)
+    try {
+      const r = await api<ScreenState & { text?: string }>('/api/screen', on ? 'DELETE' : 'POST', on ? undefined : target)
+      setS(r)
+      setNote(r.text ?? 'Taken off the screen.')
+    } catch (e) { setNote(e instanceof Error ? e.message : String(e)) }
+    setBusy(false)
+  }
+  const where = s.name ? `the screen in the room (${s.name})` : 'the screen in the room'
+  const tip = (busy ? 'Opening on the screen…' : on ? `On ${where} now${s.locked ? ', but the screen is locked' : ''}. Click to take it off` : `Put up on ${where}${s.showing ? `: it replaces "${s.showing.title}"` : ''}`)
+  return (
+    <span className="screen-control">
+      <button className={`icon-btn${on ? ' on' : ''}`} aria-pressed={on} aria-label={on ? 'Take off the screen' : 'Put up on the screen'} disabled={busy} data-tip={note ? undefined : tip} onClick={() => void press()}><ScreenIcon size={14} /></button>
+      {note && <span className="screen-note" role="status">{note}</span>}
+    </span>
+  )
+}
+
 // Which version shows: the latest (the artifact as it is now) or any one kept, newest first,
 // each with when and which session left it.
 function VersionPicker({ a, v, onPick }: { a: Artifact; v?: number; onPick(v?: number): void }) {
@@ -274,6 +312,7 @@ export function ArtifactPane({ sid }: { sid: string }) {
         {a && <button className={`icon-btn${commenting ? ' on' : ''}`} aria-pressed={commenting} data-tip={commenting ? 'Stop commenting (tap Option)' : 'Comment on what you click (tap Option)'} onClick={() => setCommenting(!commenting)}><CommentIcon size={14} /></button>}
         <button className="icon-btn" data-tip="Load again" onClick={() => setReload(Date.now())}><RefreshIcon size={14} /></button>
         {tab && <a className="icon-btn" data-tip="Open in a new tab" href={tab} target="_blank" rel="noreferrer"><OpenIcon size={14} /></a>}
+        {target && <ScreenControl target={target} />}
         {a && <>
           <span className="artifact-sep" />
           <VersionPicker a={a} v={v} onPick={(n) => showIn(sid, { artifact: a.name, v: n })} />
@@ -405,6 +444,7 @@ export function ArtifactsView() {
             <span className="artifact-detail-actions">
               <button className="icon-btn" data-tip="Load again" onClick={() => setReload(Date.now())}><RefreshIcon size={14} /></button>
               {tab && <a className="icon-btn" data-tip="Open in a new tab" href={tab} target="_blank" rel="noreferrer"><OpenIcon size={14} /></a>}
+              <ScreenControl target={{ artifact: a.name, v }} />
               <button className="icon-btn artifact-desk" data-tip={full ? 'Show the list' : 'Use the full width'} onClick={() => setFull(!full)}>{full ? <NarrowIcon size={14} /> : <WideIcon size={14} />}</button>
               <button className={`icon-btn artifact-desk${history ? ' on' : ''}`} data-tip={history ? 'Hide the history' : 'Show the history'} onClick={() => showHistory(!history)}><HistoryIcon size={14} /></button>
               <span className="artifact-sep" />
