@@ -128,9 +128,23 @@ function manifest() {
   }
 }
 
+// An image that the browser asks about again on each load (no-cache) and that costs a 304 while
+// the file is the same: a new avatar shows on the next reload, not after an hour in the cache.
+function sendImage(file: string, type: string, req: http.IncomingMessage, res: http.ServerResponse) {
+  let stat: fs.Stats
+  try { stat = fs.statSync(file) } catch { res.writeHead(404).end(); return }
+  const etag = `"${stat.size.toString(36)}-${Math.round(stat.mtimeMs).toString(36)}"`
+  const headers = { etag, 'cache-control': 'no-cache' }
+  const seen = req.headers['if-none-match']
+  if (seen && seen.split(',').some((x) => x.trim().replace(/^W\//, '') === etag)) { res.writeHead(304, headers).end(); return }
+  res.writeHead(200, { 'content-type': type, 'content-length': stat.size, ...headers })
+  if (req.method === 'HEAD') { res.end(); return }
+  fs.createReadStream(file).pipe(res)
+}
+
 // /agent/theme.css, /agent/avatar and /manifest.webmanifest. The theme is always there
 // (empty without a file), so index.html can link it before the page draws.
-export function serveAgent(pathname: string, res: http.ServerResponse): boolean {
+export function serveAgent(pathname: string, req: http.IncomingMessage, res: http.ServerResponse): boolean {
   if (pathname === '/manifest.webmanifest') {
     res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-cache' })
     res.end(JSON.stringify(manifest()))
@@ -146,13 +160,11 @@ export function serveAgent(pathname: string, res: http.ServerResponse): boolean 
     // A smaller copy next to the avatar when there is one (avatar-32.png); else the avatar itself.
     const sized = path.join(path.dirname(AVATAR), `${path.basename(AVATAR, path.extname(AVATAR))}-${icon[1]}.png`)
     const file = fs.existsSync(sized) ? sized : AVATAR
-    res.writeHead(200, { 'content-type': file === sized ? 'image/png' : AVATAR_TYPE, 'cache-control': 'max-age=3600' })
-    fs.createReadStream(file).pipe(res)
+    sendImage(file, file === sized ? 'image/png' : AVATAR_TYPE, req, res)
     return true
   }
   if (pathname === '/agent/avatar' && AVATAR) {
-    res.writeHead(200, { 'content-type': AVATAR_TYPE, 'cache-control': 'max-age=3600' })
-    fs.createReadStream(AVATAR).pipe(res)
+    sendImage(AVATAR, AVATAR_TYPE, req, res)
     return true
   }
   return false

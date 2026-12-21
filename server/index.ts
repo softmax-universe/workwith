@@ -2154,7 +2154,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/remote/m/') || url.pathname.startsWith('/api/remote/machines') || /^\/api\/remote\/push\/(key|subscribe|unsubscribe)$/.test(url.pathname)) return await remoteProxy(req, res, url)
     if (url.pathname.startsWith('/api/')) return await api(req, res, url)
     if (url.pathname === '/screen') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(stagePage(BASE)); return }
-    if (serveAgent(url.pathname, res)) return
+    if (serveAgent(url.pathname, req, res)) return
     if (vite) return vite.middlewares(req, res)
     if (req.headers['x-codinger-remote']) serveStatic(url.pathname, res, `/m/${remoteName()}`)
     else serveStatic(url.pathname, res, BASE, true, originOf(req))

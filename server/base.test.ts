@@ -59,9 +59,11 @@ test('a server under /desk/ada answers there, behind a proxy named in CODINGER_H
   // `claude auth login` (which, in a home with no login, would open the Keychain on a Mac).
   const claude = path.join(home, 'claude')
   fs.writeFileSync(claude, '#!/bin/sh\necho \'{"loggedIn":true}\'\n', { mode: 0o755 })
+  const avatar = path.join(home, 'face.png')
+  fs.writeFileSync(avatar, 'first face')
   const port = 4900 + Math.floor(Math.random() * 90)
   const server = spawn(process.execPath, [path.join(import.meta.dirname, 'index.ts')], {
-    env: { ...outsideDesk(), HOME: home, CODINGER_HOME: path.join(home, 'data'), PORT: String(port), CODINGER_CLAUDE: claude, CLAUDE_CODE_OAUTH_TOKEN: 'test-not-a-real-token', CODINGER_BASE: '/desk/ada', CODINGER_AGENT_NAME: 'Ada', CODINGER_AGENT_CWD: '/workspace/ada', CODINGER_HOSTS: 'proxy.test', CODINGER_USER_HEADER: 'x-user' },
+    env: { ...outsideDesk(), HOME: home, CODINGER_HOME: path.join(home, 'data'), PORT: String(port), CODINGER_CLAUDE: claude, CLAUDE_CODE_OAUTH_TOKEN: 'test-not-a-real-token', CODINGER_BASE: '/desk/ada', CODINGER_AGENT_NAME: 'Ada', CODINGER_AGENT_CWD: '/workspace/ada', CODINGER_AGENT_AVATAR: avatar, CODINGER_HOSTS: 'proxy.test', CODINGER_USER_HEADER: 'x-user' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true, // its own process group, so the teardown stops anything it started too
   })
@@ -74,8 +76,8 @@ test('a server under /desk/ada answers there, behind a proxy named in CODINGER_H
     server.on('exit', (code) => reject(new Error(`the server stopped (${code})`)))
   })
   // fetch() would name 127.0.0.1 as the host, which Codinger knows anyway: the proxy's name is the point.
-  const get = (p: string, host = 'proxy.test') => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: p, headers: { host } }, (res) => {
+  const get = (p: string, host = 'proxy.test', headers: http.OutgoingHttpHeaders = {}) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: p, headers: { host, ...headers } }, (res) => {
       let body = ''
       res.on('data', (d) => { body += d })
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }))
@@ -94,6 +96,23 @@ test('a server under /desk/ada answers there, behind a proxy named in CODINGER_H
   assert.equal((await get('/desk/ada/sw.js')).status, 200)
   assert.equal((await get('/desk/ada/agent/theme.css')).headers['content-type'], 'text/css')
   assert.equal((await get('/desk/ada/api/sessions', 'evil.test')).status, 403)
+
+  // The avatar and its icons: the browser asks again on each load, and gets the new file at once.
+  for (const p of ['/desk/ada/agent/avatar', '/desk/ada/agent/icon-64.png']) {
+    const first = await get(p)
+    assert.equal(first.body, 'first face')
+    assert.equal(first.headers['cache-control'], 'no-cache')
+    assert.ok(first.headers.etag)
+    const again = await get(p, 'proxy.test', { 'if-none-match': first.headers.etag })
+    assert.equal(again.status, 304)
+    assert.equal(again.body, '')
+  }
+  const old = (await get('/desk/ada/agent/avatar')).headers.etag
+  fs.writeFileSync(avatar, 'a second face')
+  const changed = await get('/desk/ada/agent/avatar', 'proxy.test', { 'if-none-match': old })
+  assert.equal(changed.status, 200, 'a changed file is not a 304')
+  assert.equal(changed.body, 'a second face')
+  assert.notEqual(changed.headers.etag, old)
 
   const hello = await new Promise<any>((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/desk/ada/ws`, { headers: { host: 'proxy.test', origin: 'https://proxy.test', 'x-user': 'grace@example.com' } })
