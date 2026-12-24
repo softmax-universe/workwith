@@ -50,9 +50,10 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch
 
 export function startTasks(c: Ctx) {
   ctx = c
-  // Tasks that ended while Codinger was down are found on the first check.
+  // Tasks that ended while Codinger was down are found on the first check, once the
+  // server is up: ctx.ended needs what index.ts sets up further down.
   setInterval(check, 2000).unref()
-  check()
+  setImmediate(check)
 }
 
 const WEEK = 7 * 24 * 3_600_000
