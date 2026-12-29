@@ -31,6 +31,11 @@
 //                           (the login is gone or stale), run again, or go to per-token billing
 //   CODINGER_ALERT_CMD      (server/alert.ts) a shell command run for the same, with the text in
 //                           CODINGER_ALERT_TEXT
+//   CODINGER_GEMINI        the logins (as the proxy names them, comma-separated) who can start and run Gemini
+//                           sessions on their Antigravity sign-in (server/agy-bridge.ts). Unset: no Gemini here.
+//                           Google's terms forbid one plan for several people, so a turn runs only on a
+//                           message one of them sent, or on one from the tasks, the autopilot and the
+//                           other sessions of the one who wrote there last: never on another person's
 //   CODINGER_NO_SHELL       (server/index.ts) 1: no shell commands, for a page open to strangers
 //   CODINGER_HISTORY        (server/index.ts) own: recent folders and conversations to resume come
 //                           only from this desk's sessions, not all of the user's Claude Code history
@@ -83,6 +88,10 @@ const NAMES = new Map((desk('PEOPLE') ?? '').split(',').flatMap((x) => {
   return at > 0 ? [[x.slice(0, at).trim().toLowerCase(), x.slice(at + 1).trim()] as [string, string]] : []
 }))
 const HEADER = desk('USER_HEADER')?.toLowerCase()
+
+const GEMINI = new Set((desk('GEMINI') ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean))
+// This person can run Gemini sessions here (CODINGER_GEMINI). A name the browser gave counts for nothing.
+export const geminiFor = (p: Person | null | undefined): boolean => !!p && !p.guest && GEMINI.has(p.login.toLowerCase())
 
 export function nameOf(login: string): string {
   const named = NAMES.get(login.toLowerCase())

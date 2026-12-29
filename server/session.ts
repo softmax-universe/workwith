@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import { formatAnswer, formatArtifactNote, formatNote } from '../shared/asks.ts'
 import { formatChecks, formatDismissed, formatDone, itemsOf, taskDone } from '../shared/blocks.ts'
 import { formatReview } from '../shared/review.ts'
@@ -22,6 +23,7 @@ import { AUTH_ERROR, CLAUDE, STALE_LOGIN, STALE_LOGIN_TEXT, childEnv } from './a
 import { LIMIT_ERROR, modelFor, onPlan, sessionEnv } from './billing.ts'
 import { entryBefore } from './history.ts'
 import { Proc } from './proc.ts'
+import { geminiFor } from './agent.ts'
 import { codingerEnv } from './oldenv.ts'
 import { keepMediaIn } from './media.ts'
 import { addSpend, costOf } from '../shared/prices.ts'
@@ -43,6 +45,7 @@ export type Hooks = {
   usage(u: Usage): void
   commands(s: Session, list: SlashCommand[]): void
   mcpServers(s: Session): Record<string, unknown> | null   // MCP servers to add once the process starts
+  worksFor(id: string): Person | undefined   // the person another session works for (Session.worksFor), for mail to a Gemini session
 }
 
 export type SlashCommand = { name: string; description: string; argumentHint: string }
@@ -53,6 +56,11 @@ export type Launch = { args: string[]; prompt: string }
 export const claudeName = (id: string) => `codinger-${id}`
 
 const MAX_RESULT = 8000
+// A Gemini session's process: it speaks Claude Code's stream-JSON and drives `agy acp`.
+const AGY_BRIDGE = path.join(import.meta.dirname, 'agy-bridge.ts')
+// The bridge's own settings (server/agy-bridge.ts): childEnv keeps the desk's CODINGER_* from a session's process.
+const agyEnv = () => Object.fromEntries(['AGY', 'AGY_TRACE'].flatMap((k) => codingerEnv(k) ? [[`CODINGER_${k}`, codingerEnv(k)!]] : []))
+export const GEMINI_ONLY = 'A Gemini session runs only for a person this desk lets use Gemini (CODINGER_GEMINI): on their own message, or on one from their tasks and their other sessions.'
 // How long a finished session keeps its claude process before it sleeps.
 // CODINGER_SLEEP_MS overrides it (for tests).
 const IDLE_SLEEP_MS = Number(codingerEnv('SLEEP_MS')) || 5 * 60_000
@@ -220,7 +228,11 @@ export class Session {
       ...args,
     ]
     if (!fs.existsSync(m.cwd)) throw new Error(`Directory not found: ${m.cwd}`)
-    const p = Proc.spawn(CLAUDE, full, { cwd: m.cwd, env: sessionEnv(childEnv()) })
+    // Gemini: the bridge takes the same lines; of the flags it keeps the ones that mean something to agy.
+    const p = m.engine === 'agy'
+      ? Proc.spawn(process.execPath, [AGY_BRIDGE, '--input-format', 'stream-json', '--permission-mode', m.permissionMode, ...(m.model ? ['--model', m.model] : []),
+        ...(m.started ? ['--resume', m.claudeSessionId] : []), '--append-system-prompt-file', promptFile(m.id, prompt), ...args], { cwd: m.cwd, env: { ...childEnv(), ...agyEnv() } })
+      : Proc.spawn(CLAUDE, full, { cwd: m.cwd, env: sessionEnv(childEnv()) })
     this.proc = p
     this.listen(p)
     // Ask for the command list (with descriptions) the way the Agent SDK does.
@@ -254,7 +266,7 @@ export class Session {
         // Asleep or closed: nothing to report.
       } else if (code && signal !== 'SIGTERM') {
         const tail = p.stderrTail().trim().split('\n').slice(-6).join('\n')
-        this.meta.error = `claude exited with code ${code}${tail ? `: ${tail}` : ''}`
+        this.meta.error = `${this.meta.engine === 'agy' ? 'agy' : 'claude'} exited with code ${code}${tail ? `: ${tail}` : ''}`
         this.notice(this.meta.error, 'error')
       } else if (wasBusy) {
         this.notice('The Claude process stopped mid-turn.', 'warn')
@@ -371,6 +383,7 @@ export class Session {
   send(parts: Part[], opts: { from?: string; hidden?: string; before?: string; by?: Person; tasks?: string[]; late?: Late } = {}) {
     const { from, hidden, before, by, tasks } = opts
     const late = opts.late && opts.late.ms >= LATE_MS ? opts.late : undefined
+    if (this.meta.engine === 'agy' && !this.geminiMay(parts, by)) return this.notice(GEMINI_ONLY, 'warn')
     const only = slashCommand(parts)
     if (only) return this.command(only, from)
     const content: any[] = []
@@ -421,6 +434,24 @@ export class Session {
     this.refresh()
   }
 
+  // The person this session works for: the last one who sent it a message; for a session nobody
+  // wrote in (a child that an agent started), `parent` says whom its parent works for.
+  worksFor(parent?: (id: string) => Person | undefined): Person | undefined {
+    const last = this.getEvents().findLast((e) => e.t === 'user' && e.by)
+    return last?.t === 'user' ? last.by : this.meta.parentId ? parent?.(this.meta.parentId) : undefined
+  }
+
+  // One Antigravity plan is one person's. A person's own message runs if the desk lets them use
+  // Gemini. A message with no person (a task that ended, autopilot, the lead, another session)
+  // runs for the person this session works for; one from another session, only if that
+  // session works for the same person.
+  private geminiMay(parts: Part[], by?: Person): boolean {
+    if (by) return geminiFor(by)
+    const owner = this.worksFor(this.hooks.worksFor)
+    if (!geminiFor(owner)) return false
+    return parts.every((p) => p.kind !== 'mail' || this.hooks.worksFor(p.from)?.login === owner!.login)
+  }
+
   // Slash commands (/compact, /context, ...) go in as plain user text.
   command(cmd: string, from?: string) {
     const uuid = randomUUID()
@@ -444,6 +475,7 @@ export class Session {
     const e = ev[i]
     if (e?.t !== 'user') throw new Error('That is not one of your messages')
     const m = this.meta
+    if (m.engine === 'agy') throw new Error('A Gemini session cannot go back to an earlier message yet')
     const text = e.parts.map(partText).filter((t) => t.trim()).join('\n\n').trim()
     const nth = ev.slice(0, i).filter((x) => x.t === 'user' && x.parts.map(partText).filter((t) => t.trim()).join('\n\n').trim() === text).length
     // A message sent just before a fork or a /clear is filed under the old id; look in both.
@@ -584,7 +616,8 @@ export class Session {
           // /clear starts a new conversation under a new id, and so does a fork after a rewind; resume that one next time.
           if (msg.session_id) { m.claudeSessionId = msg.session_id; m.resumeAt = null }
           if (Array.isArray(msg.terminal_slash_commands)) this.terminalOnly = new Set(msg.terminal_slash_commands)
-          if (msg.model && msg.model !== m.model) { learnModel(m.model, msg.model); m.model = msg.model; m.context.window = knownWindow(m.model) }
+          // A Gemini model is not what a Claude alias resolves to.
+          if (msg.model && msg.model !== m.model) { if (m.engine !== 'agy') learnModel(m.model, msg.model); m.model = msg.model; m.context.window = knownWindow(m.model) }
           if (msg.apiKeySource && msg.apiKeySource !== 'none') this.notice(`Claude is authenticating with ${msg.apiKeySource}, which may bill per token.`, 'warn')
           this.refresh()
         } else if (msg.subtype === 'background_tasks_changed') {
@@ -611,7 +644,8 @@ export class Session {
       case 'assistant': {
         const a = msg.message ?? {}
         const synthetic = a.model === '<synthetic>'
-        if (!synthetic && a.usage) {
+        // A Gemini session bills no tokens: it runs on the Antigravity plan.
+        if (!synthetic && a.usage && m.engine !== 'agy') {
           // A message's blocks come as separate lines with the usage so far: count only what grew.
           // Subagents' calls count too: they are this session's spend.
           const id = a.id ?? msg.uuid, usd = costOf(a.usage, a.model ?? m.model), prev = this.costSeen.get(id) ?? 0

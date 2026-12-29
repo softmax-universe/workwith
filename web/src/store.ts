@@ -103,6 +103,7 @@ type State = {
   me: Person | null                  // who this browser is, as the proxy says
   people: Person[]                   // who has the page open now (server: 'people')
   viewing: Record<string, string[]>  // the sessions each of them has open on a page in view, by login
+  gemini: boolean                    // this person can start Gemini sessions on the page's own machine (CODINGER_GEMINI)
   askName: boolean                   // nobody says: ask this browser's person for a name (CODINGER_ASK_NAME)
   billing: 'api' | 'plan'            // 'api': billed per token, so no plan limits to show
   billingNote: string | null         // per token for now, though the desk has a plan: why
@@ -192,6 +193,7 @@ export const state = {
   share: null,
   agent: null,
   me: null,
+  gemini: false,
   askName: false,
   people: [],
   viewing: {},
@@ -651,7 +653,7 @@ function onServer(m: ServerMsg, machine: string) {
       if (state.restarting === machine) state.restarting = null
       // An agent's desk (server/agent.ts) and who this browser is: the page's own machine says.
       if (!machine) {
-        state.agent = m.agent ?? null; state.me = m.me ?? null; state.askName = !!m.askName; state.billing = m.billing ?? 'plan'; state.billingNote = m.billingNote ?? null
+        state.agent = m.agent ?? null; state.me = m.me ?? null; state.gemini = !!m.gemini; state.askName = !!m.askName; state.billing = m.billing ?? 'plan'; state.billingNote = m.billingNote ?? null
         if (state.billing === 'api') state.money = 'usd'
         state.seenAt = null; keepSeen()
       }

@@ -237,6 +237,8 @@ export function resumeKeepWarm(m: SessionMeta) {
 
 async function call(s: Session, kind: 'notes' | 'ping') {
   const m = s.meta, n = m.notes!
+  // These calls fork a Claude Code conversation; a Gemini session has none.
+  if (m.engine === 'agy') return
   busy.add(m.id)
   n.running = kind
   ctx.changed()

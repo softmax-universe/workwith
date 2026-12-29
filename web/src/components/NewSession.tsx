@@ -12,6 +12,8 @@ import { ChevronIcon } from './Icons.tsx'
 // The title and first message you typed and didn't send, kept as you type: closing the dialog
 // (Esc, Cancel, a click outside, a reload) loses nothing, and the next new session starts with it.
 const DRAFT = 'codinger.newSession.draft'
+// The model list's value for a Gemini session: an engine, not one of Claude Code's models.
+const GEMINI = 'agy'
 type Draft = { title: string; prompt: string }
 function readDraft(): Draft | null {
   try { const d = JSON.parse(localStorage.getItem(DRAFT) ?? 'null') as Draft | null; return d && (d.prompt || d.title) ? d : null } catch { return null }
@@ -62,7 +64,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   // What is set there, when it is closed.
   const parent = state.sessions.find((s) => s.id === parentId)
   const summary = [
-    model && model[0].toUpperCase() + model.slice(1),
+    model && (model === GEMINI ? 'Gemini' : model[0].toUpperCase() + model.slice(1)),
     mode !== 'auto' && { default: 'Ask before tools', acceptEdits: 'Auto-accept edits', plan: 'Plan only', bypassPermissions: 'Bypass permissions' }[mode as string],
     flags.length && `${flags.length} ${flags.length === 1 ? 'flag' : 'flags'}`,
     mcp && `${mcp.length} MCP ${mcp.length === 1 ? 'server' : 'servers'}`,
@@ -82,7 +84,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   const create = async () => {
     setBusy(true); setErr(null)
     try {
-      const meta = await api<SessionMeta>('/api/sessions', 'POST', { cwd, title, model: model || null, permissionMode: mode, flags, parentId: parentId ? localId(parentId) : null, ...(mcp ? { mcp } : {}), group: machine === start ? group : undefined, mkdir: missing, gitInit: gitInit && !inGit }, machine)
+      const meta = await api<SessionMeta>('/api/sessions', 'POST', { cwd, title, ...(model === GEMINI ? { model: null, engine: 'agy' } : { model: model || null }), permissionMode: mode, flags, parentId: parentId ? localId(parentId) : null, ...(mcp ? { mcp } : {}), group: machine === start ? group : undefined, mkdir: missing, gitInit: gitInit && !inGit }, machine)
       const id = globalId(machine, meta.id)
       if (prompt.trim() || images.length) await api(`/api/sessions/${id}/send`, 'POST', { parts: [{ kind: 'text', text: prompt, images }] })
       else setComposer(id, { text: '' })
@@ -124,6 +126,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
             <label>Model
               <select value={model} onChange={(e) => setModel(e.target.value)}>
                 <option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="fable">Fable</option>
+                {state.gemini && !machine && <option value={GEMINI}>Gemini (Antigravity)</option>}
               </select>
             </label>
             <label>Permissions

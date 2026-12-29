@@ -39,6 +39,9 @@ export type SessionMeta = {
   model: string | null
   permissionMode: PermissionMode
   flags?: string[]        // extra Claude Code flags it starts with (shared/flags.ts)
+  // 'agy': a Gemini session, run by Google's Antigravity CLI through server/agy-bridge.ts; unset: Claude Code.
+  // claudeSessionId is then agy's session id.
+  engine?: 'agy'
   claudeSessionId: string
   started: boolean        // the claude session exists on disk, so we --resume it
   createdAt: number
@@ -314,7 +317,7 @@ export type ServerMsg =
   // agent: set when Codinger runs as one agent's desk; me: who this browser is, per the proxy;
   // billing: 'api' when Claude Code bills per token (Bedrock, Vertex), so there are no plan limits.
   | { type: 'hello'; sessions: SessionMeta[]; settings: Settings; usage: Usage; platform: string; home: string; defaultDir?: string; auth: AuthState; stale?: boolean; staleAt?: number; update?: UpdateStatus; remote?: RemoteStatus; device?: 'laptop' | 'desktop'
-      agent?: AgentInfo; me?: Person | null; askName?: boolean; billing?: 'api' | 'plan'; billingNote?: string; listen?: ListenStatus }
+      agent?: AgentInfo; me?: Person | null; gemini?: boolean; askName?: boolean; billing?: 'api' | 'plan'; billingNote?: string; listen?: ListenStatus }
   // Billing moved between the plan and per-token (CODINGER_BILLING=fallback); note: why it's per token.
   | { type: 'billing'; billing: 'api' | 'plan'; note?: string }
   | { type: 'device'; device: 'laptop' | 'desktop' }

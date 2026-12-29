@@ -15,7 +15,7 @@ import type { ClientMsg, InboxItem, Part, Person, PermissionMode, ServerMsg, Ses
 import { criticalUnanswered, inboxLabel, inboxParts, openItemsOf } from '../shared/inbox.ts'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import os from 'node:os'
-import { Session, pushBody, slashCommand, type Hooks, type Launch, type SlashCommand } from './session.ts'
+import { GEMINI_ONLY, Session, pushBody, slashCommand, type Hooks, type Launch, type SlashCommand } from './session.ts'
 import { Proc } from './proc.ts'
 import { findHistory, importTranscript, lastCache, listDirs, listHistory, moveTranscript } from './history.ts'
 import { LEAD_PROMPT, WORKER_PROMPT, issuesPrompt, lookPrompt, remotePrompt, workerNotesPrompt } from './prompts.ts'
@@ -42,7 +42,7 @@ import { configsFor, probe, serversFor } from './mcpservers.ts'
 import { agentStatus, agentStatusPrompt, agentStatusText } from './agentstatus.ts'
 import { firstEmoji, iconFile, iconOf, iconType } from './projecticons.ts'
 import { canRead, guardedMessage, readable } from './guarded.ts'
-import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, personOf, serveAgent } from './agent.ts'
+import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, geminiFor, personOf, serveAgent } from './agent.ts'
 import { pageUnder, underBase } from './base.ts'
 import { DEFAULT_CACHE_GUARD, cacheLeft, knownTtl } from '../shared/cache.ts'
 import { AGENTS_FILE, agentsPrompt, readAgentsMd, writeAgentsMd } from './agentsmd.ts'
@@ -295,6 +295,7 @@ const hooks: Hooks = {
     if (s.meta.kind === 'worker') { lastCommands = list; fs.writeFile(COMMANDS_FILE, JSON.stringify(list), () => {}) }
   },
   mcpServers: (s) => s.meta.mcp ? configsFor(s.meta.cwd, s.meta.mcp.on) : null,
+  worksFor: (id) => sessions.get(id)?.worksFor(hooks.worksFor),
 }
 
 // CODINGER_NO_SHELL=1: nothing here runs shell commands, for a page open to people you don't
@@ -436,7 +437,10 @@ function get(id: string): Session {
   return s
 }
 
-function createSession(o: { cwd: string; title?: string; model?: string | null; permissionMode?: PermissionMode; flags?: string[]; parentId?: string | null; group?: string | null; mkdir?: boolean; gitInit?: boolean; mcp?: string[] }): Session {
+function createSession(o: { cwd: string; title?: string; model?: string | null; permissionMode?: PermissionMode; flags?: string[]; parentId?: string | null; group?: string | null; mkdir?: boolean; gitInit?: boolean; mcp?: string[]; engine?: string }, by?: Person | null): Session {
+  // A Gemini session: only for the people this desk lets use Gemini (CODINGER_GEMINI), and only when one of them asks.
+  const agy = o.engine === 'agy'
+  if (agy && !geminiFor(by)) throw new HttpError(403, 'This desk does not let you start a Gemini session')
   const flags = Array.isArray(o.flags) ? o.flags.map((f) => String(f).trim()).filter(Boolean) : []
   for (const f of flags) { const p = flagProblem(f); if (p) throw new HttpError(400, p) }
   const cwd = path.resolve(expandHome(String(o.cwd ?? '').trim()))
@@ -452,7 +456,8 @@ function createSession(o: { cwd: string; title?: string; model?: string | null; 
   const group = o.group ? String(o.group) : o.parentId ? sessions.get(o.parentId)?.meta.group : undefined
   const s = adopt(newMeta({
     cwd, title: o.title?.trim() || path.basename(cwd), ...(o.title?.trim() ? { titled: true } : {}), model: o.model || null, permissionMode: mode,
-    ...(flags.length ? { flags } : {}),
+    ...(agy ? { engine: 'agy' as const } : {}),
+    ...(flags.length && !agy ? { flags } : {}),
     parentId: o.parentId && sessions.has(o.parentId) ? o.parentId : null,
     // Its group: the one asked for, else its parent's.
     ...(group ? { group } : {}),
@@ -1787,7 +1792,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (a !== 'sessions') throw notFound()
 
-  if (!id && method === 'POST') return send(res, 200, createSession(await json(req)).meta)
+  if (!id && method === 'POST') return send(res, 200, createSession(await json(req), personOf(req)).meta)
   // The sidebar's order for a set of siblings, top first.
   if (id === 'order' && method === 'PUT') {
     const { ids } = await json(req)
@@ -1928,6 +1933,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   switch (b) {
     case 'send': {
       const me = personOf(req)
+      if (s.meta.engine === 'agy' && !geminiFor(me)) throw new HttpError(403, GEMINI_ONLY)
       const own = sign(Array.isArray(body.parts) ? body.parts : [], me)
       // What others held for a joint turn goes first, then what the others are writing now
       // (live), then this person's own replies. A slash command must be the whole message,
@@ -2103,7 +2109,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       if (c === 'keep-warm') { resumeKeepWarm(s.meta); return send(res, 200, { ok: true }) }
       if (c === 'continue') {
         if (!readNotes(s.meta)) throw new HttpError(400, 'This session has no notes yet')
-        const n = createSession({ cwd: s.meta.cwd, title: `${s.meta.title} (continued)`, model: s.meta.model, permissionMode: s.meta.permissionMode, flags: s.meta.flags, parentId: s.meta.parentId, group: s.meta.group })
+        const n = createSession({ cwd: s.meta.cwd, title: `${s.meta.title} (continued)`, model: s.meta.model, permissionMode: s.meta.permissionMode, flags: s.meta.flags, parentId: s.meta.parentId, group: s.meta.group, engine: s.meta.engine }, personOf(req))
         return send(res, 200, { meta: n.meta, text: `Read \`${notesFile(s.meta.id)}\`: notes from an earlier session. Continue the work from there.` })
       }
       const err = notesNow(s, !!body.force)
@@ -2114,6 +2120,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     case 'autopilot': {
       // Start, or start again with a new goal and budget. A session between turns goes on now.
       if (s.meta.kind !== 'worker') throw new HttpError(400, 'Only a worker session can run on autopilot')
+      if (s.meta.engine === 'agy' && !geminiFor(personOf(req))) throw new HttpError(403, GEMINI_ONLY)
       if (!String(body.goal ?? '').trim() && !s.getEvents().some((e) => e.t === 'user')) throw new HttpError(400, 'Give a goal: this session has no task yet')
       try { s.meta.autopilot = startAutopilot(s.meta, body, usage) } catch (e) { throw new HttpError(400, (e as Error).message) }
       metaChanged()
@@ -2131,6 +2138,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     case 'seen': s.markSeen(); return send(res, 200, { ok: true })
     case 'unread': s.markUnread(); return send(res, 200, { ok: true })
     case 'permission':
+      // An Allow lets a Gemini turn go on: that is for the same people as a message.
+      if (s.meta.engine === 'agy' && !geminiFor(personOf(req))) throw new HttpError(403, GEMINI_ONLY)
       s.answerPermission(String(body.requestId), body.decision, body.message)
       return send(res, 200, { ok: true })
     case 'inbox':
@@ -2253,7 +2262,7 @@ server.on('upgrade', (req, socket, head) => {
       else viewing.delete(ws)
       broadcast(peopleMsg())
     })
-    ws.send(JSON.stringify({ type: 'hello', sessions: metas(), settings, usage, platform: process.platform, home: os.homedir(), defaultDir: DEFAULT_DIR, auth: authState(), stale, staleAt, update: updateStatus(), remote: remoteStatus(), device: deviceType(), agent: agentInfo(), me: personOf(req), askName: ASK_NAME, billing: billing(), billingNote: billingNote(), ...(settings.listen ? { listen: listenStatus() } : {}) } satisfies ServerMsg))
+    ws.send(JSON.stringify({ type: 'hello', sessions: metas(), settings, usage, platform: process.platform, home: os.homedir(), defaultDir: DEFAULT_DIR, auth: authState(), stale, staleAt, update: updateStatus(), remote: remoteStatus(), device: deviceType(), agent: agentInfo(), me: personOf(req), ...(geminiFor(personOf(req)) ? { gemini: true } : {}), askName: ASK_NAME, billing: billing(), billingNote: billingNote(), ...(settings.listen ? { listen: listenStatus() } : {}) } satisfies ServerMsg))
     ws.send(JSON.stringify({ type: 'tasks', tasks: allTasks() } satisfies ServerMsg))
     ws.send(JSON.stringify(artifactsMsg()))
     broadcast(peopleMsg())
