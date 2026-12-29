@@ -8,12 +8,18 @@ import { McpPicker } from './McpDialog.tsx'
 import { SessionPicker } from './SessionPicker.tsx'
 import { focusField, RichInput } from './Inputs.tsx'
 import { ChevronIcon } from './Icons.tsx'
+import { ModelSelect, modelLabel } from './ModelSelect.tsx'
+import { isGemini, modelRequest } from '../../../shared/gemini.ts'
 
 // The title and first message you typed and didn't send, kept as you type: closing the dialog
 // (Esc, Cancel, a click outside, a reload) loses nothing, and the next new session starts with it.
 const DRAFT = 'codinger.newSession.draft'
-// The model list's value for a Gemini session: an engine, not one of Claude Code's models.
-const GEMINI = 'agy'
+// The model a new session on this machine starts with: its setting (Settings, New sessions). A Gemini
+// one only on the page's own machine, for a person who can use Gemini there.
+export function defaultModel(machine: string): string {
+  const v = state.machines[machine]?.settings.newSessionModel ?? ''
+  return isGemini(v) && !(state.gemini && machine === LOCAL) ? '' : v
+}
 type Draft = { title: string; prompt: string }
 function readDraft(): Draft | null {
   try { const d = JSON.parse(localStorage.getItem(DRAFT) ?? 'null') as Draft | null; return d && (d.prompt || d.title) ? d : null } catch { return null }
@@ -37,7 +43,8 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   const linked = !!(initialTitle || initialPrompt || from)
   const [restored] = useState(() => linked ? null : readDraft())
   const [title, setTitle] = useState(restored?.title ?? initialTitle)
-  const [model, setModel] = useState('')
+  const [model, setModel] = useState(() => defaultModel(start))
+  const usual = defaultModel(machine)
   const [mode, setMode] = useState<PermissionMode>('auto')
   const [flags, setFlags] = useState<string[]>([])
   const [parentId, setParentId] = useState('')
@@ -64,7 +71,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   // What is set there, when it is closed.
   const parent = state.sessions.find((s) => s.id === parentId)
   const summary = [
-    model && (model === GEMINI ? 'Gemini' : model[0].toUpperCase() + model.slice(1)),
+    (model || usual) && modelLabel(model),
     mode !== 'auto' && { default: 'Ask before tools', acceptEdits: 'Auto-accept edits', plan: 'Plan only', bypassPermissions: 'Bypass permissions' }[mode as string],
     flags.length && `${flags.length} ${flags.length === 1 ? 'flag' : 'flags'}`,
     mcp && `${mcp.length} MCP ${mcp.length === 1 ? 'server' : 'servers'}`,
@@ -84,7 +91,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   const create = async () => {
     setBusy(true); setErr(null)
     try {
-      const meta = await api<SessionMeta>('/api/sessions', 'POST', { cwd, title, ...(model === GEMINI ? { model: null, engine: 'agy' } : { model: model || null }), permissionMode: mode, flags, parentId: parentId ? localId(parentId) : null, ...(mcp ? { mcp } : {}), group: machine === start ? group : undefined, mkdir: missing, gitInit: gitInit && !inGit }, machine)
+      const meta = await api<SessionMeta>('/api/sessions', 'POST', { cwd, title, ...modelRequest(model), permissionMode: mode, flags, parentId: parentId ? localId(parentId) : null, ...(mcp ? { mcp } : {}), group: machine === start ? group : undefined, mkdir: missing, gitInit: gitInit && !inGit }, machine)
       const id = globalId(machine, meta.id)
       if (prompt.trim() || images.length) await api(`/api/sessions/${id}/send`, 'POST', { parts: [{ kind: 'text', text: prompt, images }] })
       else setComposer(id, { text: '' })
@@ -106,7 +113,7 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
         {from && <div className="notice" data-pid="artifact-start-notice">The page of the artifact “{from}” asks to start this session. It starts only if you press “Start session”. Read the directory and the first message first: the session works in that directory with your permissions.</div>}
         {machineList().length > 1 && (
           <label>Machine
-            <select value={machine} onChange={(e) => { setMachine(e.target.value); setCwd(startDir(e.target.value)); setParentId(''); setMcp(null); setImages([]) }}>
+            <select value={machine} onChange={(e) => { setMachine(e.target.value); setCwd(startDir(e.target.value)); setParentId(''); setMcp(null); setImages([]); setModel(defaultModel(e.target.value)) }}>
               {machineList().map((m) => <option key={m.name} value={m.name}>{m.name === LOCAL ? `This machine${state.self ? ` (${state.self})` : ''}` : m.name}</option>)}
             </select>
           </label>
@@ -123,12 +130,10 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
         </button>
         {advanced && <>
           <div className="two">
-            <label>Model
-              <select value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="fable">Fable</option>
-                {state.gemini && !machine && <option value={GEMINI}>Gemini (Antigravity)</option>}
-              </select>
-            </label>
+            <div className="field">Model
+              <ModelSelect value={model} onChange={setModel} gemini={state.gemini && machine === LOCAL} />
+              {model !== usual && <button type="button" className="link model-default" onClick={() => void api('/api/settings', 'PUT', { newSessionModel: model }, machine)}>Make this the default on this desk</button>}
+            </div>
             <label>Permissions
               <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
                 <option value="auto">Auto mode</option><option value="default">Ask before tools</option><option value="acceptEdits">Auto-accept edits</option><option value="plan">Plan only</option><option value="bypassPermissions">Bypass permissions</option>

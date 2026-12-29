@@ -17,6 +17,7 @@ import { StartContext } from './StartContext.tsx'
 import { CostPanel } from './CostPanel.tsx'
 import { EstimatesPanel } from './EstimatesPanel.tsx'
 import { RemotePanel } from './RemotePanel.tsx'
+import { ModelSelect } from './ModelSelect.tsx'
 import { DEFAULT_CACHE_GUARD } from '../../../shared/cache.ts'
 import { KEEP_WARM } from '../../../shared/notes.ts'
 import { disablePush, enablePush, pushSubscribed, pushSupported } from '../push.ts'
@@ -138,6 +139,10 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
             </div>
             <div className="settings-group">
               <h3 className="cost-h">New sessions</h3>
+              <div className="settings-check" data-tip="The model that the New session dialog starts with, on this desk. You can pick another one there. Sessions that Claude, a script or a schedule starts do not use this.">
+                Start new sessions with
+                <ModelSelect value={st.settings.newSessionModel ?? ''} onChange={(v) => void api('/api/settings', 'PUT', { newSessionModel: v })} gemini={st.gemini} />
+              </div>
               <label className="settings-check" data-tip="New sessions get only workwith's tools, also when a server is on for every new session in the MCP dialog. The MCP chip or Claude turns servers on. When this is off, new sessions start with the servers on for every new session. Current sessions do not change.">
                 <input type="checkbox" checked={st.settings.mcpStartOff !== false} onChange={(e) => void api('/api/settings', 'PUT', { mcpStartOff: e.target.checked })} />
                 Start new sessions with my MCP servers off

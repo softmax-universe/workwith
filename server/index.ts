@@ -30,6 +30,7 @@ import * as usageLedger from './usage.ts'
 import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } from './notes.ts'
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
+import { isModelValue } from '../shared/gemini.ts'
 import { autoTitle } from './describe.ts'
 import { keepListenIn, listenStatus, setTarget, hears, workerSeen, sentTo, knocked, cleanSegments, cleanFrames, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
 import { autoTurnDue, cleanAuto } from '../shared/listen.ts'
@@ -42,7 +43,7 @@ import { configsFor, probe, serversFor } from './mcpservers.ts'
 import { agentStatus, agentStatusPrompt, agentStatusText } from './agentstatus.ts'
 import { firstEmoji, iconFile, iconOf, iconType } from './projecticons.ts'
 import { canRead, guardedMessage, readable } from './guarded.ts'
-import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, geminiFor, geminiPersonOf, personOf, serveAgent } from './agent.ts'
+import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, geminiFor, geminiModels, geminiPersonOf, personOf, serveAgent } from './agent.ts'
 import { pageUnder, underBase } from './base.ts'
 import { DEFAULT_CACHE_GUARD, cacheLeft, knownTtl } from '../shared/cache.ts'
 import { AGENTS_FILE, agentsPrompt, readAgentsMd, writeAgentsMd } from './agentsmd.ts'
@@ -1506,6 +1507,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const body = await json(req)
     try { return send(res, 200, await fileIssue({ title: String(body.title ?? ''), body: String(body.body ?? ''), by: personOf(req), shot: body.shot })) } catch (e) { throw new HttpError(400, (e as Error).message) }
   }
+  // Antigravity's models, for the model menus (web/src/components/ModelSelect.tsx).
+  if (a === 'gemini-models' && method === 'GET') {
+    if (!geminiFor(geminiPersonOf(req))) throw new HttpError(403, 'This desk does not let you use Gemini')
+    return send(res, 200, await geminiModels())
+  }
   if (a === 'settings' && method === 'PUT') {
     const body = await json(req)
     settings = {
@@ -1525,6 +1531,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       ...(Number.isFinite(body.keepWarmHours) && body.keepWarmHours >= 0 ? { keepWarmHours: Math.min(48, body.keepWarmHours) } : {}),
       ...(Number.isFinite(body.keepWarmMax) && body.keepWarmMax > 0 ? { keepWarmMax: Math.round(body.keepWarmMax) } : {}),
       ...(Number.isFinite(body.keepWarmUsage) && body.keepWarmUsage > 0 ? { keepWarmUsage: Math.min(100, body.keepWarmUsage) } : {}),
+      ...(isModelValue(body.newSessionModel) ? { newSessionModel: body.newSessionModel } : {}),
       ...(typeof body.mcpStartOff === 'boolean' ? { mcpStartOff: body.mcpStartOff } : {}),
       ...(typeof body.mcpClaude === 'boolean' ? { mcpClaude: body.mcpClaude } : {}),
       ...(Array.isArray(body.mcpAlways) ? { mcpAlways: body.mcpAlways.map(String) } : {}),

@@ -7,7 +7,8 @@ import { fatigue, timeAgo } from '../util.ts'
 import { isDone, STATUS_LABEL } from './Mascot.tsx'
 import { iconItems, SessionFace } from './ProjectIcon.tsx'
 import { Who } from './Who.tsx'
-import { NewSession } from './NewSession.tsx'
+import { defaultModel, NewSession } from './NewSession.tsx'
+import { modelRequest } from '../../../shared/gemini.ts'
 import { ArchiveIcon, CheckIcon, ChevronIcon, FlagIcon, DesktopIcon, GearIcon, GlobeIcon, LaptopIcon, SearchIcon, TerminalIcon, XIcon } from './Icons.tsx'
 import { TasksDialog } from './TasksDialog.tsx'
 import { ReportDialog } from './ReportDialog.tsx'
@@ -206,7 +207,7 @@ export function Sidebar({ width }: { width: number }) {
   const deskCwd = st.agent?.cwd
   const newSession = (n: { cwd: string; machine?: string; group?: string }) => {
     if (!deskCwd || (n.machine && n.machine !== LOCAL)) { setNewIn(n); return }
-    void api<SessionMeta>('/api/sessions', 'POST', { cwd: n.cwd || deskCwd, title: '', model: null, permissionMode: 'auto', flags: [], parentId: null, group: n.group, mkdir: true }, LOCAL)
+    void api<SessionMeta>('/api/sessions', 'POST', { cwd: n.cwd || deskCwd, title: '', ...modelRequest(defaultModel(LOCAL)), permissionMode: 'auto', flags: [], parentId: null, group: n.group, mkdir: true }, LOCAL)
       .then((meta) => { const id = globalId(LOCAL, meta.id); setComposer(id, { text: '' }); select(id) })
       .catch(() => { state.error = null; setNewIn(n) })
   }

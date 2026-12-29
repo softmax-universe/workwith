@@ -1164,6 +1164,10 @@ mark.hl-purple { --hl: #8e4ec6; }
 label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; }
 label > input[type="checkbox"] { flex: none; margin: 0; }
 .modal .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.model-select { display: flex; flex-wrap: wrap; gap: 6px; }
+.modal .field .model-select select { flex: 1 1 0; min-width: 0; color: var(--text); font-size: calc(14px * var(--fs, 1)); }
+.modal .field .model-select select + select { flex: 0 1 90px; }
+.model-default { align-self: flex-start; font-size: calc(12px * var(--fs, 1)); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Settings: the notes files and their history (SettingsDialog.tsx). */

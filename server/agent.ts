@@ -51,6 +51,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type http from 'node:http'
+import { execFile } from 'node:child_process'
+import { parseGeminiModels, type GeminiModel } from '../shared/gemini.ts'
 import { billingState } from './billing.ts'
 import type { AgentInfo, Person } from '../shared/types.ts'
 import { parseBase } from './base.ts'
@@ -116,6 +118,22 @@ const [ONLY, ...MORE] = GEMINI
 const SOLO: Person | null = ONLY && !MORE.length && !PROXIED && !ASK_NAME ? { login: ONLY, name: nameOf(ONLY) } : null
 // The person behind a request, for a Gemini session. Everywhere else such a desk names nobody, as before.
 export const geminiPersonOf = (req: http.IncomingMessage): Person | null => personOf(req) ?? SOLO
+
+// The models `agy` offers on its sign-in, asked once an hour. A failure keeps the last list.
+const AGY_LOCAL = path.join(os.homedir(), '.local', 'bin', 'agy')
+let models: { at: number; list: GeminiModel[] } = { at: 0, list: [] }
+export function geminiModels(): Promise<{ models: GeminiModel[]; error?: string }> {
+  if (models.list.length && Date.now() - models.at < 3_600_000) return Promise.resolve({ models: models.list })
+  const agy = desk('AGY') ?? (fs.existsSync(AGY_LOCAL) ? AGY_LOCAL : 'agy')
+  return new Promise((ok) => {
+    const p = execFile(agy, ['models'], { timeout: 20_000, windowsHide: true }, (err, out, errOut) => {
+      const list = parseGeminiModels(String(out))
+      if (list.length) models = { at: Date.now(), list }
+      ok(list.length ? { models: list } : { models: models.list, error: (String(errOut).trim() || err?.message || 'agy listed none').slice(0, 300) })
+    })
+    p.stdin?.end()
+  })
+}
 
 function guestOf(req: http.IncomingMessage): Person | null {
   const m = /(?:^|;\s*)codinger\.name=([^;]*)/.exec(req.headers.cookie ?? '') ?? /(?:^|;\s*)codiner\.name=([^;]*)/.exec(req.headers.cookie ?? '')

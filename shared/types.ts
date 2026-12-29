@@ -279,6 +279,7 @@ export type Settings = {
   // Claude may turn one on itself (default) or must ask you.
   mcpStartOff?: boolean; mcpAlways?: string[]; mcpClaude?: boolean
   plan?: { tier: string; usd: number; yearly?: boolean }; reviewSeen?: { week?: string; month?: string }
+  newSessionModel?: string  // the model a person's new session starts with (shared/gemini.ts); unset or '': Claude Code's default
   autoUpdate?: UpdateMode   // updates from origin/main (server/update.ts); unset: ask
   emoji?: EmojiUse          // the reaction emoji you use, to put first in the rows and the picker
   // A folder's icon in the sidebar, set by hand: an image the server keeps (/api/images/…), an
