@@ -23,7 +23,10 @@ function writeDraft(d: Draft | null) {
 // machine: where it runs; the current session's by default.
 // title and prompt: filled in already (a link from another app, url.ts).
 // from: the artifact whose page asked for it (ArtifactStart.tsx); onCreated tells it the session's id.
-export function NewSession({ cwd: initial, machine: start = currentMachine(), group, title: initialTitle = '', prompt: initialPrompt = '', from, onCreated, onClose }: { cwd: string; machine?: string; group?: string; title?: string; prompt?: string; from?: string; onCreated?(id: string): void; onClose(): void }) {
+// source: the session whose text it starts on (Transcript.tsx); only then a checkbox offers to make
+// it a sub-task of that session. Off at first; the browser keeps the choice for the next time.
+const SUB = 'codinger.newSession.subOfSource'
+export function NewSession({ cwd: initial, machine: start = currentMachine(), group, title: initialTitle = '', prompt: initialPrompt = '', from, source, onCreated, onClose }: { cwd: string; machine?: string; group?: string; title?: string; prompt?: string; from?: string; source?: string; onCreated?(id: string): void; onClose(): void }) {
   // With something typed, Esc asks first (what you typed is kept either way).
   useEscape(() => { if (!typed || confirm('Close this new session? What you typed is kept for next time.')) onClose() })
   const [machine, setMachine] = useState(start)
@@ -38,7 +41,8 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
   const [model, setModel] = useState('')
   const [mode, setMode] = useState<PermissionMode>('auto')
   const [flags, setFlags] = useState<string[]>([])
-  const [parentId, setParentId] = useState('')
+  const sourceMeta = source ? state.sessions.find((s) => s.id === source && s.kind === 'worker') : undefined
+  const [parentId, setParentId] = useState(() => sourceMeta && localStorage.getItem(SUB) === '1' ? sourceMeta.id : '')
   // The MCP servers it starts with; null: not changed, so the default of your settings.
   const [mcp, setMcp] = useState<string[] | null>(null)
   const mcpOff = state.machines[machine]?.settings.mcpStartOff !== false
@@ -116,6 +120,10 @@ export function NewSession({ cwd: initial, machine: start = currentMachine(), gr
         {/* Not offered for your home folder: a repository there would hold everything. */}
         {!inGit && shortPath(cwd.trim(), machine).replace(/\/$/, '') !== '~' && <label className="settings-check new-git"><input type="checkbox" checked={gitInit} onChange={(e) => setGitInit(e.target.checked)} /> Start a git repository here with <code>git init</code></label>}
         <label>Title <input value={title} placeholder="Defaults to the folder name" onChange={(e) => setTitle(e.target.value)} /></label>
+        {/* A parent is on the same machine, so the checkbox goes when you pick another one. */}
+        {sourceMeta && machineOf(sourceMeta.id) === machine && <label className="settings-check new-git" data-pid="new-session-sub-of-source">
+          <input type="checkbox" checked={parentId === sourceMeta.id} onChange={(e) => { setParentId(e.target.checked ? sourceMeta.id : ''); localStorage.setItem(SUB, e.target.checked ? '1' : '0') }} /> Make it a sub-task of “{sourceMeta.title}”
+        </label>}
         <button type="button" className="adv-toggle" aria-expanded={advanced} onClick={() => showAdvanced(!advanced)}>
           <span className="adv-label"><ChevronIcon size={12} className={advanced ? 'open' : undefined} />Advanced settings{!advanced && summary && <span className="muted"> · {summary}</span>}</span>
         </button>

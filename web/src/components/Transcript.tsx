@@ -335,7 +335,7 @@ export function Transcript({ sid }: { sid: string }) {
       <button title="Comment (⌘⌥M)" onClick={() => offer.make()}>Comment</button>
       <button title="Start a new session with this text; it links back to this session" onClick={() => offer.start()}>New session</button>
     </div>, document.body)}
-    {startOn && <NewSession cwd={startOn.cwd} machine={startOn.machine} prompt={startOn.prompt} onClose={() => setStartOn(null)} />}
+    {startOn && <NewSession cwd={startOn.cwd} machine={startOn.machine} prompt={startOn.prompt} source={sid} onClose={() => setStartOn(null)} />}
     <div
       className="transcript" ref={scroller}
       // New output is followed only while you are at the end; any move up lets go at once.
