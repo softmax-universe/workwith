@@ -338,7 +338,11 @@ export function setPanel(sid: string, p: Partial<Panel>) {
 
 let version = 0
 const listeners = new Set<() => void>()
-let persistTimer = 0
+let persistTimer = 0, persistDue = 0
+// Your replies and message boxes as this tab last saved them, or took them from another tab.
+let keptDrafts = JSON.stringify(state.drafts), keptComposer = JSON.stringify(state.composer)
+// The messages that wait for a connection, as this tab last saved them.
+let keptOutbox = JSON.stringify(state.outbox)
 // Changes the server makes (quietly), not you: the address changes in place for them (url.ts).
 export let quiet = 0
 export function quietly(fn: () => void) { quiet++; try { fn() } finally { quiet-- } }
@@ -349,28 +353,67 @@ export function changed() {
   reportDrafting()
   reportLive()
   reportViewing()
+  // 300 ms after the last change, but 1 s after the first at the latest: while an agent writes,
+  // changes come without a pause, and a reload then would lose what you wrote.
+  const now = Date.now()
+  persistDue ||= now + 1000
   clearTimeout(persistTimer)
-  persistTimer = window.setTimeout(() => {
-    localStorage.setItem(mine('codinger.drafts'), JSON.stringify(state.drafts))
-    localStorage.setItem(mine('codinger.composer'), JSON.stringify(state.composer))
-    localStorage.setItem(mine('codinger.outbox'), JSON.stringify(state.outbox))
-    localStorage.setItem(mine('codinger.selected'), JSON.stringify(state.selected))
-    localStorage.setItem('codinger.showSteps', JSON.stringify(state.showSteps))
-    localStorage.setItem('codinger.touchPick', JSON.stringify(state.touchPick))
-    localStorage.setItem('codinger.commentButtonV2', JSON.stringify(state.commentButton))
-    localStorage.setItem('codinger.enterSends', JSON.stringify(state.enterSends))
-    localStorage.setItem(mine('codinger.preview'), JSON.stringify(state.preview))
-    localStorage.setItem('codinger.sideTab', JSON.stringify(state.sideTab))
-    localStorage.setItem('codinger.collapsed', JSON.stringify(state.collapsed))
-    localStorage.setItem('codinger.sideAll', JSON.stringify(state.sideAll))
-    localStorage.setItem('codinger.sideMine', JSON.stringify(state.sideMine))
-    localStorage.setItem('codinger.archiveByFolder', JSON.stringify(state.archiveByFolder))
-    localStorage.setItem('codinger.sideHidden', JSON.stringify(state.sideHidden))
-    localStorage.setItem('codinger.machineOrder', JSON.stringify(state.machineOrder))
-    if (state.artifact) localStorage.setItem('codinger.artifact', state.artifact)
-    localStorage.setItem(mine('codinger.sessionPanels'), JSON.stringify(state.panels))
-  }, 300)
+  persistTimer = window.setTimeout(persist, Math.max(0, Math.min(300, persistDue - now)))
 }
+function persist() {
+  clearTimeout(persistTimer)
+  persistDue = 0
+  // Your replies go only when they changed here: a tab that changed nothing must not put its
+  // old copy over what you wrote in another tab.
+  const d = JSON.stringify(state.drafts), c = JSON.stringify(state.composer)
+  if (d !== keptDrafts) { localStorage.setItem(mine('codinger.drafts'), d); keptDrafts = d }
+  if (c !== keptComposer) { localStorage.setItem(mine('codinger.composer'), c); keptComposer = c }
+  // A waiting message goes from the tab that holds it, so a tab saves only the sessions whose
+  // waiting message changed here, into what the other tabs saved.
+  const o = JSON.stringify(state.outbox)
+  if (o !== keptOutbox) {
+    const was: Record<string, Outbox> = JSON.parse(keptOutbox), there = saved<Record<string, Outbox>>(mine('codinger.outbox'), {})
+    for (const sid of new Set([...Object.keys(was), ...Object.keys(state.outbox)])) {
+      if (JSON.stringify(was[sid]) === JSON.stringify(state.outbox[sid])) continue
+      if (state.outbox[sid]) there[sid] = state.outbox[sid]
+      else delete there[sid]
+    }
+    localStorage.setItem(mine('codinger.outbox'), JSON.stringify(there))
+    keptOutbox = o
+  }
+  localStorage.setItem(mine('codinger.selected'), JSON.stringify(state.selected))
+  localStorage.setItem('codinger.showSteps', JSON.stringify(state.showSteps))
+  localStorage.setItem('codinger.touchPick', JSON.stringify(state.touchPick))
+  localStorage.setItem('codinger.commentButtonV2', JSON.stringify(state.commentButton))
+  localStorage.setItem('codinger.enterSends', JSON.stringify(state.enterSends))
+  localStorage.setItem(mine('codinger.preview'), JSON.stringify(state.preview))
+  localStorage.setItem('codinger.sideTab', JSON.stringify(state.sideTab))
+  localStorage.setItem('codinger.collapsed', JSON.stringify(state.collapsed))
+  localStorage.setItem('codinger.sideAll', JSON.stringify(state.sideAll))
+  localStorage.setItem('codinger.sideMine', JSON.stringify(state.sideMine))
+  localStorage.setItem('codinger.archiveByFolder', JSON.stringify(state.archiveByFolder))
+  localStorage.setItem('codinger.sideHidden', JSON.stringify(state.sideHidden))
+  localStorage.setItem('codinger.machineOrder', JSON.stringify(state.machineOrder))
+  if (state.artifact) localStorage.setItem('codinger.artifact', state.artifact)
+  localStorage.setItem(mine('codinger.sessionPanels'), JSON.stringify(state.panels))
+}
+window.addEventListener('pagehide', persist)
+// Another tab of this browser saved your replies: this one takes them, unless you changed
+// yours here since the last save. So each tab holds, shows and sends the same replies.
+window.addEventListener('storage', (e) => {
+  if (e.storageArea !== localStorage || e.newValue == null) return
+  try {
+    if (e.key === mine('codinger.drafts') && JSON.stringify(state.drafts) === keptDrafts && e.newValue !== keptDrafts) {
+      state.drafts = JSON.parse(e.newValue)
+      keptDrafts = JSON.stringify(state.drafts)
+      changed()
+    } else if (e.key === mine('codinger.composer') && JSON.stringify(state.composer) === keptComposer && e.newValue !== keptComposer) {
+      state.composer = JSON.parse(e.newValue)
+      keptComposer = JSON.stringify(state.composer)
+      changed()
+    }
+  } catch { /* not JSON: another version's */ }
+})
 // Tell the server which sessions you are writing a reply in, so the lead's
 // drafts wait for yours instead of going ahead of them.
 const drafting = new Map<string, boolean>()
