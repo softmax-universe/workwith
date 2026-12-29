@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import type { Event, ImageRef, SessionMeta, Settings } from '../shared/types.ts'
 import { codingerEnv } from './oldenv.ts'
 
@@ -43,12 +44,19 @@ for (const d of [DATA, EVENTS, IMAGES, MEDIA, LEAD_DIR, PROMPTS]) fs.mkdirSync(d
 // One server for each data folder. A second one (a test or a dev server that found this
 // desk's CODINGER_HOME) would sweep the first one's claude processes and write over its
 // sessions.json. A restart's new server waits a few seconds for the old one to go.
+// After a reboot the pid in the file can belong to some other program (it did: a browser
+// helper, and the desk stayed down for a day), so a holder that is not node counts as gone.
 const LOCK = path.join(DATA, 'server.pid')
 function holder(): number {
   let pid = 0
   try { pid = Number(fs.readFileSync(LOCK, 'utf8')) } catch { return 0 }
   if (!pid || pid === process.pid) return 0
   try { process.kill(pid, 0) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EPERM') return 0 }
+  if (process.platform !== 'win32') {
+    try {
+      if (!/\bnode\b/.test(execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }))) return 0
+    } catch { /* ps did not answer: take the pid as a server */ }
+  }
   return pid
 }
 for (let waited = 0; holder(); waited += 250) {
