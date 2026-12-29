@@ -42,7 +42,7 @@ import { configsFor, probe, serversFor } from './mcpservers.ts'
 import { agentStatus, agentStatusPrompt, agentStatusText } from './agentstatus.ts'
 import { firstEmoji, iconFile, iconOf, iconType } from './projecticons.ts'
 import { canRead, guardedMessage, readable } from './guarded.ts'
-import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, geminiFor, personOf, serveAgent } from './agent.ts'
+import { agentInfo, agentPage, ASK_NAME, BASE, DEFAULT_DIR, PROXIED, billing, desk, geminiFor, geminiPersonOf, personOf, serveAgent } from './agent.ts'
 import { pageUnder, underBase } from './base.ts'
 import { DEFAULT_CACHE_GUARD, cacheLeft, knownTtl } from '../shared/cache.ts'
 import { AGENTS_FILE, agentsPrompt, readAgentsMd, writeAgentsMd } from './agentsmd.ts'
@@ -1792,7 +1792,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (a !== 'sessions') throw notFound()
 
-  if (!id && method === 'POST') return send(res, 200, createSession(await json(req), personOf(req)).meta)
+  if (!id && method === 'POST') return send(res, 200, createSession(await json(req), geminiPersonOf(req)).meta)
   // The sidebar's order for a set of siblings, top first.
   if (id === 'order' && method === 'PUT') {
     const { ids } = await json(req)
@@ -1932,7 +1932,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   const reopen = (s: Session) => { if (s.meta.archived || s.meta.dropped) { s.meta.archived = false; s.meta.dropped = undefined; metaChanged() } }
   switch (b) {
     case 'send': {
-      const me = personOf(req)
+      const me = s.meta.engine === 'agy' ? geminiPersonOf(req) : personOf(req)
       if (s.meta.engine === 'agy' && !geminiFor(me)) throw new HttpError(403, GEMINI_ONLY)
       const own = sign(Array.isArray(body.parts) ? body.parts : [], me)
       // What others held for a joint turn goes first, then what the others are writing now
@@ -2109,7 +2109,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       if (c === 'keep-warm') { resumeKeepWarm(s.meta); return send(res, 200, { ok: true }) }
       if (c === 'continue') {
         if (!readNotes(s.meta)) throw new HttpError(400, 'This session has no notes yet')
-        const n = createSession({ cwd: s.meta.cwd, title: `${s.meta.title} (continued)`, model: s.meta.model, permissionMode: s.meta.permissionMode, flags: s.meta.flags, parentId: s.meta.parentId, group: s.meta.group, engine: s.meta.engine }, personOf(req))
+        const n = createSession({ cwd: s.meta.cwd, title: `${s.meta.title} (continued)`, model: s.meta.model, permissionMode: s.meta.permissionMode, flags: s.meta.flags, parentId: s.meta.parentId, group: s.meta.group, engine: s.meta.engine }, geminiPersonOf(req))
         return send(res, 200, { meta: n.meta, text: `Read \`${notesFile(s.meta.id)}\`: notes from an earlier session. Continue the work from there.` })
       }
       const err = notesNow(s, !!body.force)
@@ -2120,7 +2120,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     case 'autopilot': {
       // Start, or start again with a new goal and budget. A session between turns goes on now.
       if (s.meta.kind !== 'worker') throw new HttpError(400, 'Only a worker session can run on autopilot')
-      if (s.meta.engine === 'agy' && !geminiFor(personOf(req))) throw new HttpError(403, GEMINI_ONLY)
+      if (s.meta.engine === 'agy' && !geminiFor(geminiPersonOf(req))) throw new HttpError(403, GEMINI_ONLY)
       if (!String(body.goal ?? '').trim() && !s.getEvents().some((e) => e.t === 'user')) throw new HttpError(400, 'Give a goal: this session has no task yet')
       try { s.meta.autopilot = startAutopilot(s.meta, body, usage) } catch (e) { throw new HttpError(400, (e as Error).message) }
       metaChanged()
@@ -2139,7 +2139,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     case 'unread': s.markUnread(); return send(res, 200, { ok: true })
     case 'permission':
       // An Allow lets a Gemini turn go on: that is for the same people as a message.
-      if (s.meta.engine === 'agy' && !geminiFor(personOf(req))) throw new HttpError(403, GEMINI_ONLY)
+      if (s.meta.engine === 'agy' && !geminiFor(geminiPersonOf(req))) throw new HttpError(403, GEMINI_ONLY)
       s.answerPermission(String(body.requestId), body.decision, body.message)
       return send(res, 200, { ok: true })
     case 'inbox':
@@ -2262,7 +2262,7 @@ server.on('upgrade', (req, socket, head) => {
       else viewing.delete(ws)
       broadcast(peopleMsg())
     })
-    ws.send(JSON.stringify({ type: 'hello', sessions: metas(), settings, usage, platform: process.platform, home: os.homedir(), defaultDir: DEFAULT_DIR, auth: authState(), stale, staleAt, update: updateStatus(), remote: remoteStatus(), device: deviceType(), agent: agentInfo(), me: personOf(req), ...(geminiFor(personOf(req)) ? { gemini: true } : {}), askName: ASK_NAME, billing: billing(), billingNote: billingNote(), ...(settings.listen ? { listen: listenStatus() } : {}) } satisfies ServerMsg))
+    ws.send(JSON.stringify({ type: 'hello', sessions: metas(), settings, usage, platform: process.platform, home: os.homedir(), defaultDir: DEFAULT_DIR, auth: authState(), stale, staleAt, update: updateStatus(), remote: remoteStatus(), device: deviceType(), agent: agentInfo(), me: personOf(req), ...(geminiFor(geminiPersonOf(req)) ? { gemini: true } : {}), askName: ASK_NAME, billing: billing(), billingNote: billingNote(), ...(settings.listen ? { listen: listenStatus() } : {}) } satisfies ServerMsg))
     ws.send(JSON.stringify({ type: 'tasks', tasks: allTasks() } satisfies ServerMsg))
     ws.send(JSON.stringify(artifactsMsg()))
     broadcast(peopleMsg())

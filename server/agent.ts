@@ -35,7 +35,9 @@
 //                           sessions on their Antigravity sign-in (server/agy-bridge.ts). Unset: no Gemini here.
 //                           Google's terms forbid one plan for several people, so a turn runs only on a
 //                           message one of them sent, or on one from the tasks, the autopilot and the
-//                           other sessions of the one who wrote there last: never on another person's
+//                           other sessions of the one who wrote there last: never on another person's.
+//                           On a desk for one person (no proxy: no USER_HEADER, HOSTS, BASE or ASK_NAME)
+//                           with one login here, whoever opens it on this machine is that person
 //   CODINGER_NO_SHELL       (server/index.ts) 1: no shell commands, for a page open to strangers
 //   CODINGER_HISTORY        (server/index.ts) own: recent folders and conversations to resume come
 //                           only from this desk's sessions, not all of the user's Claude Code history
@@ -108,6 +110,12 @@ export function personOf(req: http.IncomingMessage): Person | null {
   if (login) return { login, name: nameOf(login) }
   return ASK_NAME ? guestOf(req) : null
 }
+
+// A desk that only this machine reaches, with one Gemini login: its one person, whom no proxy names.
+const [ONLY, ...MORE] = GEMINI
+const SOLO: Person | null = ONLY && !MORE.length && !PROXIED && !ASK_NAME ? { login: ONLY, name: nameOf(ONLY) } : null
+// The person behind a request, for a Gemini session. Everywhere else such a desk names nobody, as before.
+export const geminiPersonOf = (req: http.IncomingMessage): Person | null => personOf(req) ?? SOLO
 
 function guestOf(req: http.IncomingMessage): Person | null {
   const m = /(?:^|;\s*)codinger\.name=([^;]*)/.exec(req.headers.cookie ?? '') ?? /(?:^|;\s*)codiner\.name=([^;]*)/.exec(req.headers.cookie ?? '')
