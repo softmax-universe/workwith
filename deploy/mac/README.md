@@ -41,6 +41,19 @@ Notes:
   sessions on, and launchd starts the next one; `run.sh` builds the page first. Sessions and
   tasks run in their own process groups, so they outlive the server.
 - Logs: `~/.codinger/launchd.log`, `~/.codinger/server.log`.
+- **A desk that does not start:** `run.sh` counts the starts in a row that did not get to a
+  server that listens for a minute. At the third, `deploy/start-failed.sh` sends the alert
+  (`CODINGER_NTFY`, `CODINGER_ALERT_CMD`) and files an issue with the end of `launchd.log`, the
+  home folder and email addresses taken out; one issue for each distinct error.
+  `DRY=1 bash deploy/start-failed.sh <checkout> <data folder>` prints what it would send. A
+  `run.sh` from an older install is replaced by the checkout's when the server starts, unless
+  somebody changed it.
+- **Desks on one Mac look after each other** (server/desks.ts): each writes a card in
+  `~/.config/codinger/desks` and asks the others each minute if they answer. When one is silent
+  for five minutes, the first desk to see it sends the alert and starts a session, "Doctor:
+  <name> does not answer", with the logs and the rule to repair only what can be undone. One
+  doctor for each time a desk is down. `CODINGER_DOCTOR=off` in `desk.env`: this desk starts
+  none. After you remove a desk, delete its card.
 - A page that a server on the Mac serves (a dev server, a backend): an agent's `show_artifact`
   with its localhost url shares the port on the tailnet with `tailscale serve --https=91xx`,
   through a small proxy that names the host as localhost (server/ports.ts). The share ends

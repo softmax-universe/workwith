@@ -23,6 +23,8 @@ import { LOOK_OPTIONS, LOOK_SLOTS, cleanLook, describeLook } from '../shared/loo
 import { cleanAppearance } from '../shared/appearance.ts'
 import { bumpEmoji, cleanEmojiUse } from '../shared/emoji.ts'
 import * as meter from './meter.ts'
+import { refreshRunSh, stopped, watchDesks } from './desks.ts'
+import { alert } from './alert.ts'
 import * as costs from './costs.ts'
 import * as usageLedger from './usage.ts'
 import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } from './notes.ts'
@@ -2325,6 +2327,18 @@ server.listen(PORT, '127.0.0.1', () => {
   startUpdates({ root: ROOT, mode: () => settings.autoUpdate ?? 'ask', busy: () => [...sessions.values()].some(busy), restart, onChange: (update) => broadcast({ type: 'update', update }), issues: issuesOf })
   findDevice((device) => broadcast({ type: 'device', device }))
   void backfillActive((sid) => sessions.get(sid)?.meta.claudeSessionId).catch(() => {})
+  // Desks on one machine look after each other (server/desks.ts).
+  refreshRunSh(ROOT)
+  watchDesks({
+    name: agentInfo()?.name ?? 'Codinger', port: PORT, checkout: ROOT,
+    doctor: (o) => {
+      const s = createSession({ cwd: o.cwd, title: o.title, permissionMode: 'auto' })
+      s.send([{ kind: 'text', text: o.prompt }], { from: 'codinger' })
+      metaChanged()
+      return s.meta.id
+    },
+    alert: (text) => alert(text, { priority: 'high', tags: 'rotating_light' }),
+  })
 })
 
 // ---- restarting itself --------------------------------------------------------
@@ -2369,6 +2383,7 @@ function restartWindows() {
 }
 
 function shutdown() {
+  stopped()
   for (const s of sessions.values()) s.handoff()
   saveSessions(metas)
   setTimeout(() => process.exit(0), 300)
