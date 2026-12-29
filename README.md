@@ -250,8 +250,9 @@ With `"listen": true` in the settings, a session can take in what people say in 
 **Plug ears** to keep speech out of the session while a listener records on. The lines show in the timeline
 and go to Claude with your next message, or by themselves with **Auto** on (a turn every so
 many minutes or words). Codinger does not record: a listener of yours does,
-a program on a computer with a microphone. [docs/listener.md](docs/listener.md) says what it
-must do.
+a program on a computer with a microphone. A camera on the whiteboard can send frames the same
+way: each picture shows in the timeline, and Claude gets the last ones with the speech.
+[docs/listener.md](docs/listener.md) says what a listener and a camera's program must do.
 
 ## The screen in the room
 

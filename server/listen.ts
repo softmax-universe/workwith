@@ -5,11 +5,15 @@
 //
 // The listener is a program outside Codinger: it asks GET /api/listen which session listens,
 // and posts segments to POST /api/listen/segments. docs/listener.md says what it must do.
+//
+// A camera on the whiteboard of the room goes the same way: a program posts frames (pictures)
+// to POST /api/listen/frames. Each is a 'frame' event in the timeline, and Claude gets the
+// frames it has not seen in the same 'speech' part, as images.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Event, ListenStatus, Room, SessionMeta } from '../shared/types.ts'
-import { autoLabel, speakerOf, speechText, unheard, voiceNumbers, type ListenAuto, type SpeechPart } from '../shared/listen.ts'
+import { autoLabel, speakerOf, speechText, unheard, unseen, voiceNumbers, type ListenAuto, type SpeechPart } from '../shared/listen.ts'
 
 // The session that listens survives a restart of Codinger (a listener in the room goes on):
 // index.ts names the file it is kept in.
@@ -49,21 +53,56 @@ export function cleanSegments(raw: unknown): { text: string; t0: number; t1: num
   })
 }
 
+// A frame of the whiteboard is a picture of at most this many bytes (what Claude takes), and
+// Claude gets at most MAX_FRAMES with one message: the last ones, which show the board as it is.
+const FRAME_BYTES = 5 * 1024 * 1024
+export const MAX_FRAMES = 4
+
+// Clean frames from the camera: a picture as a data URL, the time in ms, and a short note.
+export function cleanFrames(raw: unknown): { image: string; t0: number; note?: string }[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((f: any) => {
+    const image = typeof f?.image === 'string' ? f.image : '', t0 = Number(f?.t0)
+    const data = /^data:image\/(?:png|jpeg|gif|webp);base64,/.exec(image)
+    if (!data || !Number.isFinite(t0) || (image.length - data[0].length) * 3 / 4 > FRAME_BYTES) return []
+    const note = typeof f.note === 'string' ? f.note.trim().slice(0, 400) : ''
+    return [{ image, t0, ...(note ? { note } : {}) }]
+  })
+}
+
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8)
 
-// The part that takes the unheard speech to Claude, with your fixes of lines it heard before;
-// null when there is neither. The caller clears meta.speechTold when it sends the part.
+// The part that takes the unheard speech to Claude, with the frames of the whiteboard it has not
+// seen and your fixes of lines it heard before; null when there is none of them. The caller
+// clears meta.speechTold when it sends the part.
 export function speechPart(events: Event[], m: Pick<SessionMeta, 'speakers' | 'speechWho' | 'speechFixes' | 'speechTold'>): SpeechPart | null {
-  const segs = unheard(events), told = m.speechTold ?? []
-  if (!segs.length && !told.length) return null
+  const segs = unheard(events), frames = unseen(events), told = m.speechTold ?? []
+  if (!segs.length && !frames.length && !told.length) return null
+  // Only the last frames go; the part takes the earlier ones too, so they do not go later.
+  const shown = frames.slice(-MAX_FRAMES)
+  const mark = (f: (typeof shown)[number]) => `whiteboard frame ${shown.indexOf(f) + 1}${f.note ? `: ${f.note}` : ''}`
   const out: string[] = []
   if (segs.length) {
     const voices = voiceNumbers(events)
-    const lines = segs.map((s) => { const who = speakerOf(s, m, voices); return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}` })
+    // The frames stand between the lines, at the time the camera took them.
+    const lines = [...segs, ...shown].sort((a, b) => a.t0 - b.t0 || a.seq - b.seq).map((s) => {
+      if (s.t === 'frame') return `[${clock(s.t0)}] (${mark(s)})`
+      const who = speakerOf(s, m, voices)
+      return `[${clock(s.t0)}] ${who ? `${who}: ` : ''}${speechText(s, m.speechFixes)}`
+    })
     out.push(`[Codinger] Speech in the room, ${clock(segs[0].t0)}–${clock(segs.at(-1)!.t1)}, from live speech recognition. It can mishear words. Names come from voice-prints or from the user; a name with "?" is a guess, "Speaker 2" is a voice with no name yet, and "Someone" is a voice heard only once so far:\n${lines.join('\n')}`)
   }
+  if (shown.length) {
+    const left = frames.length - shown.length
+    const when = segs.length ? '' : `\n${shown.map((f) => `- [${clock(f.t0)}] ${mark(f)}`).join('\n')}`
+    out.push(`[Codinger] The whiteboard in the room, from a camera: ${shown.length === 1 ? 'the image with this message is whiteboard frame 1' : `the ${shown.length} images with this message are whiteboard frames 1 to ${shown.length}, in the order of time`}. The last one shows the board as it is now.${left ? ` ${left} earlier ${left === 1 ? 'frame is' : 'frames are'} left out.` : ''}${when}`)
+  }
   if (told.length) out.push(`[Codinger] The user fixed lines of speech you heard before:\n${told.map((t) => `- "${t.from}" is "${t.to}"`).join('\n')}`)
-  return { kind: 'speech', text: out.join('\n\n'), from: segs[0]?.seq ?? 0, upTo: segs.at(-1)?.seq ?? -1, n: segs.length }
+  const seqs = [...segs, ...frames].map((e) => e.seq)
+  return {
+    kind: 'speech', text: out.join('\n\n'), from: seqs.length ? Math.min(...seqs) : 0, upTo: seqs.length ? Math.max(...seqs) : -1, n: segs.length,
+    ...(frames.length ? { frames: frames.length, images: shown.map((f) => ({ url: f.url, mediaType: f.mediaType })) } : {}),
+  }
 }
 
 // Your fix of a line. A line Claude heard already gets a note for the next message.

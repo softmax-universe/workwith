@@ -206,8 +206,9 @@ export type Part = ({ by?: Person }) & (
   // A message from another session (see Mail); relation: what the sender is to this session.
   | { kind: 'mail'; text: string; id: string; from: string; title: string; relation?: 'parent' | 'child'; replyTo?: { id: string; text: string }; idle?: boolean; decided?: boolean; endTurn?: boolean; images?: ImageRef[] }
   // What was said in the room since the last one went (server/listen.ts): the speech events
-  // from seq `from` to `upTo`, as the text Claude gets.
-  | { kind: 'speech'; text: string; from: number; upTo: number; n: number; images?: ImageRef[] }
+  // from seq `from` to `upTo`, as the text Claude gets. frames: how many frames of the whiteboard
+  // it took too (the 'frame' events in that range); images holds the ones Claude gets.
+  | { kind: 'speech'; text: string; from: number; upTo: number; n: number; frames?: number; images?: ImageRef[] }
 )
 
 // Replies someone held for a joint turn instead of sending them: they wait on the
@@ -242,6 +243,9 @@ export type Event =
   // was said (ms). Claude gets it only with a message (a 'speech' part).
   // cluster: the listener's id for the voice; speaker: its guess of the name (a '?' at the end: unsure).
   | E<'speech', { text: string; t0: number; t1: number; speaker?: string; cluster?: string }>
+  // One frame of the whiteboard in the room, from a camera (server/listen.ts); t0: when it was
+  // taken (ms). note: what the sender says about it. Claude gets it only with a message, as speech.
+  | E<'frame', { url: string; mediaType: string; t0: number; note?: string }>
 
 // Claude Code's login: 'pending' while `claude auth login` waits for you (url: its sign-in page).
 export type AuthState = { state: 'ok' | 'needed' | 'pending' | 'failed'; url?: string; error?: string }

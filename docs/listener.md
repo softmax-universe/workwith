@@ -91,14 +91,69 @@ session shows "Listening (sent by <your name>)".
 ## Plugged ears
 
 The user can plug the ears of a session (**Plug ears** in its Listen bar). The session then
-drops each segment whose `t0` is after that moment, from any listener, and counts it in
-`dropped`. Segments said before it still go in, so a listener that transcribes a few seconds
+drops each segment and each frame whose `t0` is after that moment, from any listener, and counts
+it in `dropped`. Segments said before it still go in, so a listener that transcribes a few seconds
 behind loses nothing. This is the user's way to keep speech out of a session while a listener
 records on.
 
 `plugged` is in the answer to each post, and in `GET /api/listen` for the `target`. While it is
 `true`, your segments for that session go nowhere. You can go on recording or pause: that is
 your choice. **Listen here** unplugs the ears of the session.
+
+## Frames of a whiteboard
+
+A camera can send pictures of the whiteboard in the room the same way. The program that owns
+the camera posts a frame when the board changed. It can be the listener, or a program of its own.
+
+### `POST /api/listen/frames`: what the camera saw
+
+```json
+{
+  "target": "k3f9x2",
+  "frames": [
+    { "image": "data:image/jpeg;base64,/9j/4AAQ...", "t0": 1766000012000, "note": "left board" }
+  ]
+}
+```
+
+- `target`: the session id, as for segments.
+- `image`: one picture as a data URL: PNG, JPEG, GIF or WebP, 5 MB at most. A JPEG about
+  1600 pixels wide is enough to read handwriting.
+- `t0`: when the camera took the picture, in milliseconds since 1970 (UTC). It is required.
+- `note` (optional, 400 characters at most): what you know about the picture, for example which
+  board it shows.
+- One post can hold 40 MB at most.
+
+The answer:
+
+```json
+{ "ok": true, "taken": 1, "same": 0, "dropped": 0, "bad": 0, "plugged": false }
+```
+
+- `same`: frames with the same bytes as the last frame of the session. The desk does not keep them again.
+- `dropped`: frames taken after the user plugged the ears of the session. Plugged ears keep
+  frames out too.
+- `bad`: frames with no picture the desk can use, or no `t0`.
+
+Do not send video. Compare each picture with the last one you sent, and send it only when the
+board changed (a camera never gives the same bytes twice, so the desk cannot do this for you).
+Wait until a person who writes has moved away from the board. One frame each 10 seconds at most
+is a good limit.
+
+Each frame is one picture in the timeline of the session. Claude gets the frames it has not
+seen together with the speech, with their times between the lines of speech. It gets the last 4
+frames at most with one message: the earlier ones stay in the timeline only.
+Frames alone do not start an automatic turn (**Auto**): only speech does, and the frames go with it.
+
+A program that sends only frames can ask `GET /api/listen` for the `target` too. If a listener
+for speech runs also, leave out the `x-listen-worker` header: the page shows one name.
+
+```python
+import base64
+frame = open("board.jpg", "rb").read()         # your camera goes here
+print(call("POST", "/api/listen/frames", {"target": target, "frames": [
+    {"image": "data:image/jpeg;base64," + base64.b64encode(frame).decode(), "t0": int(time.time() * 1000)}]}))
+```
 
 ## What the desk does with a segment
 

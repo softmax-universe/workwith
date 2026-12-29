@@ -2,8 +2,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoTurnDue, cleanAuto, unheard } from '../shared/listen.ts'
-import { cleanRoom, cleanSegments, fixSpeech, hears, namedLines, speechPart } from './listen.ts'
+import { autoTurnDue, cleanAuto, unheard, unseen } from '../shared/listen.ts'
+import { MAX_FRAMES, cleanFrames, cleanRoom, cleanSegments, fixSpeech, hears, namedLines, speechPart } from './listen.ts'
 import type { Event } from '../shared/types.ts'
 
 const speech = (seq: number, text: string): Event => ({ seq, ts: seq, t: 'speech', text, t0: seq * 1000, t1: seq * 1000 + 500 })
@@ -113,4 +113,43 @@ test('cleanAuto turns rules off with 0 or blank and refuses one under its floor'
   assert.equal(cleanAuto(null), undefined)
   assert.throws(() => cleanAuto({ minutes: 0.5 }), /1 to/)
   assert.throws(() => cleanAuto({ words: 10 }), /50 to/)
+})
+
+const frame = (seq: number, note?: string): Event => ({ seq, ts: seq, t: 'frame', url: `/api/images/f${seq}.jpg`, mediaType: 'image/jpeg', t0: seq * 1000, ...(note ? { note } : {}) })
+
+test('frames of the whiteboard go with the speech, at their time between the lines', () => {
+  const ev = [speech(1, 'a'), frame(2, 'left board'), speech(3, 'b')]
+  const p = speechPart(ev, {})!
+  assert.equal(p.n, 2); assert.equal(p.frames, 1); assert.equal(p.from, 1); assert.equal(p.upTo, 3)
+  assert.deepEqual(p.images, [{ url: '/api/images/f2.jpg', mediaType: 'image/jpeg' }])
+  assert.match(p.text, /\] a\n\[.*\] \(whiteboard frame 1: left board\)\n.*\] b\n\n\[Codinger\] The whiteboard/)
+  ev.push(user(4, [p]))
+  assert.equal(speechPart(ev, {}), null)
+})
+
+test('frames with no speech go too, and the next part starts after them', () => {
+  const ev = [frame(1), frame(2)]
+  const p = speechPart(ev, {})!
+  assert.equal(p.n, 0); assert.equal(p.frames, 2); assert.equal(p.upTo, 2); assert.equal(p.images!.length, 2)
+  assert.match(p.text, /whiteboard frames 1 to 2/)
+  ev.push(user(3, [p]), frame(4), speech(5, 'c'))
+  assert.deepEqual(unseen(ev).map((e) => e.seq), [4])
+  assert.deepEqual(unheard(ev).map((e) => e.seq), [5])
+})
+
+test('only the last frames go to Claude; the part takes the earlier ones too', () => {
+  const ev = Array.from({ length: MAX_FRAMES + 3 }, (_, i) => frame(i + 1))
+  const p = speechPart(ev, {})!
+  assert.equal(p.frames, MAX_FRAMES + 3); assert.equal(p.images!.length, MAX_FRAMES)
+  assert.equal(p.images!.at(-1)!.url, `/api/images/f${MAX_FRAMES + 3}.jpg`)
+  assert.match(p.text, /3 earlier frames are left out/)
+  ev.push(user(99, [p]))
+  assert.deepEqual(unseen(ev), [])
+})
+
+test('cleanFrames takes pictures as data URLs with a time', () => {
+  const image = 'data:image/jpeg;base64,AAAA'
+  assert.deepEqual(cleanFrames([{ image, t0: 5, note: ' x ' }, { image, t0: 'x' }, { image: 'http://a/b.jpg', t0: 1 }, { image: 'data:image/svg+xml;base64,AAAA', t0: 1 }, null]), [{ image, t0: 5, note: 'x' }])
+  assert.deepEqual(cleanFrames([{ image: 'data:image/png;base64,' + 'A'.repeat(7_100_000), t0: 1 }]), [])
+  assert.deepEqual(cleanFrames('nope'), [])
 })

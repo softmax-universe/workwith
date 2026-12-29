@@ -151,6 +151,15 @@ export class Session {
     this.record('speech', seg)
   }
 
+  // A frame of the whiteboard from a camera (server/listen.ts): in the timeline, not yet to Claude.
+  // The same picture as the last frame is not a new one: false.
+  frame(f: { url: string; mediaType: string; t0: number; note?: string }) {
+    const last = this.getEvents().findLast((e) => e.t === 'frame')
+    if (last?.t === 'frame' && last.url === f.url) return false
+    this.record('frame', f)
+    return true
+  }
+
   private refresh() {
     const m = this.meta
     let s: Status
@@ -783,6 +792,7 @@ export class Session {
       else if (e.t === 'permission') lines.push(`  [waiting for permission: ${e.toolName}]`)
       else if (e.t === 'notice' && e.level !== 'info') lines.push(`  [${e.level}: ${e.text}]`)
       else if (e.t === 'speech') lines.push(`ROOM${e.speaker ? ` (${e.speaker})` : ''}: ${e.text}`)
+      else if (e.t === 'frame') lines.push(`ROOM: [a frame of the whiteboard${e.note ? `: ${e.note}` : ''}]`)
     }
     const s = withoutImages(lines.join('\n'))
     return s.length > maxChars ? '…' + s.slice(-maxChars) : s

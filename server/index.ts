@@ -29,7 +29,7 @@ import { notesDir, notesNow, notesPath, readNotes, resumeKeepWarm, startNotes } 
 import { notesFile } from '../shared/notes.ts'
 import { flagProblem } from '../shared/flags.ts'
 import { autoTitle } from './describe.ts'
-import { keepListenIn, listenStatus, setTarget, hears, workerSeen, sentTo, knocked, cleanSegments, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
+import { keepListenIn, listenStatus, setTarget, hears, workerSeen, sentTo, knocked, cleanSegments, cleanFrames, cleanRoom, fixSpeech, namedLines, speechPart, autoNote } from './listen.ts'
 import { autoTurnDue, cleanAuto } from '../shared/listen.ts'
 import type { PreviewTarget } from '../shared/artifacts.ts'
 import { clearScreen, followScreen, hasScreen, putOnScreen, roomHeard, roomText, screenPrompt, screenState, stagePage, startScreen } from './screen.ts'
@@ -1372,6 +1372,19 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       listenAutoTurn(s)
       return send(res, 200, { ok: true, taken: ok.length, dropped: segs.length - ok.length, plugged: !!s.meta.plugged })
     }
+    // Frames of the whiteboard from a camera go the same way as segments. A picture that is
+    // the same as the last frame of the session is not kept again (same).
+    if (method === 'POST' && id === 'frames') {
+      const body = await json(req)
+      const s = sessions.get(String(body.target ?? ''))
+      if (!s) throw new HttpError(404, 'No such session')
+      const frames = cleanFrames(body.frames), ok = frames.filter((f) => hears(s.meta, f.t0))
+      let taken = 0
+      for (const f of ok) if (s.frame({ ...saveImage(f.image), t0: f.t0, ...(f.note ? { note: f.note } : {}) })) taken++
+      const bad = Array.isArray(body.frames) ? body.frames.length - frames.length : 0
+      if (taken) { sentTo(s.meta.id, from); broadcastListen() }
+      return send(res, 200, { ok: true, taken, same: ok.length - taken, dropped: frames.length - ok.length, bad, plugged: !!s.meta.plugged })
+    }
   }
   if (a === 'tasks') {
     if (!id && method === 'GET') return send(res, 200, allTasks())
@@ -1991,7 +2004,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       s.meta.speechTold = undefined
       reopen(s)
       s.send([heard], { from: 'listen' })
-      return send(res, 200, { ok: true, sent: heard.n })
+      return send(res, 200, { ok: true, sent: heard.n, frames: heard.frames ?? 0 })
     }
     // What this person is writing now, as they write it: everyone sees it (meta.live).
     case 'live': {

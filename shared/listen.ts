@@ -1,23 +1,29 @@
-// Listen (server/listen.ts): which speech Claude has not heard yet, for the server and the page.
+// Listen (server/listen.ts): which speech Claude has not heard yet, and which frames of the
+// whiteboard it has not seen, for the server and the page.
 
 import type { Event, Part } from './types.ts'
 
 export type Speech = Extract<Event, { t: 'speech' }>
+export type Frame = Extract<Event, { t: 'frame' }>
 export type SpeechPart = Extract<Part, { kind: 'speech' }>
 
-// The speech events after the last 'speech' part a message took.
-export function unheard(events: Event[]): Speech[] {
+// The events of one kind after the last 'speech' part a message took.
+function since<T extends 'speech' | 'frame'>(events: Event[], t: T): Extract<Event, { t: T }>[] {
   let from = 0
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]
-    // A part with only fixes (n: 0) took no lines.
-    const p = e.t === 'user' ? e.parts.find((x): x is SpeechPart => x.kind === 'speech' && x.n > 0) : undefined
+    // A part with only fixes (n: 0, no frames) took no lines.
+    const p = e.t === 'user' ? e.parts.find((x): x is SpeechPart => x.kind === 'speech' && (x.n > 0 || !!x.frames)) : undefined
     if (p) { from = p.upTo + 1; break }
   }
-  const out: Speech[] = []
-  for (let i = events.length - 1; i >= 0 && events[i].seq >= from; i--) if (events[i].t === 'speech') out.push(events[i] as Speech)
+  const out: Extract<Event, { t: T }>[] = []
+  for (let i = events.length - 1; i >= 0 && events[i].seq >= from; i--) if (events[i].t === t) out.push(events[i] as Extract<Event, { t: T }>)
   return out.reverse()
 }
+
+// The speech Claude has not heard, and the frames of the whiteboard it has not seen.
+export const unheard = (events: Event[]): Speech[] => since(events, 'speech')
+export const unseen = (events: Event[]): Frame[] => since(events, 'frame')
 
 type Names = { speakers?: Record<string, string>; speechWho?: Record<string, string> }
 

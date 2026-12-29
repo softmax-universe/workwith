@@ -1,13 +1,14 @@
 // Listen (server/listen.ts): above the composer of a session, when the listen setting is on.
 // Listen here points the listener at this session; what it hears shows in the timeline, and
-// goes to Claude with your next message, or now with Send. Auto: Claude takes a turn with it on
+// goes to Claude with your next message, or now with Send. Frames of the whiteboard from a
+// camera show there too, and go to Claude the same way. Auto: Claude takes a turn with it on
 // its own, at a tempo of minutes or words (meta.listenAuto, shared/listen.ts).
 
 import { useEffect, useState, type KeyboardEvent } from 'react'
-import { api, localId, machineOf, useStore } from '../store.ts'
-import { AUTO_MAX_MINUTES, AUTO_MAX_WORDS, AUTO_MIN_MINUTES, AUTO_MIN_WORDS, autoLabel, speakerOf, speechText, unheard, voiceNumbers, type ListenAuto } from '../../../shared/listen.ts'
+import { api, localId, machineOf, media, useStore } from '../store.ts'
+import { AUTO_MAX_MINUTES, AUTO_MAX_WORDS, AUTO_MIN_MINUTES, AUTO_MIN_WORDS, autoLabel, speakerOf, speechText, unheard, unseen, voiceNumbers, type ListenAuto } from '../../../shared/listen.ts'
 import type { Event, SessionMeta } from '../../../shared/types.ts'
-import { MicIcon } from './Icons.tsx'
+import { ImageIcon, MicIcon } from './Icons.tsx'
 
 // A listener that asked within this long still runs: it asks every 1.5 s.
 const ALIVE_MS = 10_000
@@ -36,7 +37,8 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   const here = status.target === localId(m.id)
   const other = status.target && !here ? st.sessions.find((s) => localId(s.id) === status.target && machineOf(s.id) === machineOf(m.id)) : null
   const alive = !!status.worker && now - status.worker.seen < ALIVE_MS
-  const waiting = unheard(st.events[m.id] ?? []).length
+  const waiting = unheard(st.events[m.id] ?? []).length, frames = unseen(st.events[m.id] ?? []).length
+  const count = (n: number, one: string, many: string) => n ? [`${n} ${n === 1 ? one : many}`] : []
   // Many voices with no name, and nobody said who is here: the listener splits people. The room's
   // count and names stop that.
   const loose = !m.room?.count && !m.room?.names?.length ? [...voicesOf(st.events[m.id] ?? []).keys()].filter((c) => !m.speakers?.[c]).length : 0
@@ -44,7 +46,7 @@ export function ListenBar({ m }: { m: SessionMeta }) {
   // Stop and Plug ears are two things: Stop asks the listener to stop recording; plugged ears
   // drop what any listener posts here, also one that chose this session itself and records on.
   const plugged = !!m.plugged
-  const spoken = (st.events[m.id] ?? []).some((e) => e.t === 'speech')
+  const spoken = (st.events[m.id] ?? []).some((e) => e.t === 'speech' || e.t === 'frame')
   const ears = (p: boolean) => void api(`/api/sessions/${m.id}/ears`, 'POST', { plugged: p })
   // A listener that chose this session itself sends lines here, and the desk's target is not this
   // session: "Listen here" alone would look as if nothing listens.
@@ -59,9 +61,9 @@ export function ListenBar({ m }: { m: SessionMeta }) {
         : <button className="link" title={plugged ? 'Unplugs the ears, and asks the listener to record for this session' : 'Asks the listener to record for this session'} onClick={() => target(localId(m.id))}><MicIcon size={13} /> Listen here</button>}
       {!here && other && <span className="muted">The listener now listens in “{other.title}”.</span>}
       {!here && !alive && !spoken && <span className="muted">No listener runs. Start one on the computer in the room: <a href="https://github.com/softmax-universe/workwith/blob/main/docs/listener.md" target="_blank" rel="noreferrer">how to build a listener</a>.</span>}
-      {!here && plugged && <span className="muted">Ears plugged: this session takes no speech.</span>}
-      {waiting > 0 && <span className="muted">{waiting} {waiting === 1 ? 'line goes' : 'lines go'} to Claude with your next message{m.listenAuto ? ', or on its own' : ''}</span>}
-      {waiting > 0 && <button className="link" onClick={() => void api(`/api/sessions/${m.id}/speech`, 'POST', {})}>Send now</button>}
+      {!here && plugged && <span className="muted">Ears plugged: this session takes no speech and no frames.</span>}
+      {waiting + frames > 0 && <span className="muted" data-pid="listen-waiting">{[...count(waiting, 'line', 'lines'), ...count(frames, 'frame of the whiteboard', 'frames of the whiteboard')].join(' and ')} {waiting + frames === 1 ? 'goes' : 'go'} to Claude with your next message{m.listenAuto ? ', or on its own' : ''}</span>}
+      {waiting + frames > 0 && <button className="link" onClick={() => void api(`/api/sessions/${m.id}/speech`, 'POST', {})}>Send now</button>}
       {(here || spoken || m.listenAuto) && <AutoTurns m={m} />}
       {here && (room
         ? <RoomEdit m={m} onDone={() => setRoom(false)} />
@@ -69,7 +71,7 @@ export function ListenBar({ m }: { m: SessionMeta }) {
       {here && <button className="link" data-pid="listen-stop" title="Asks the listener to stop recording. A listener that chose this session itself can go on: plug the ears to keep its lines out" onClick={() => target(null)}>Stop the listener</button>}
       {plugged
         ? <button className="link" data-pid="listen-unplug" title="This session takes speech again" onClick={() => ears(false)}>Unplug ears</button>
-        : (here || spoken) && <button className="link" data-pid="listen-plug" title="This session takes no more speech, whatever a listener does. The listener can go on recording" onClick={() => ears(true)}>Plug ears</button>}
+        : (here || spoken) && <button className="link" data-pid="listen-plug" title="This session takes no more speech and no more frames of the whiteboard, whatever a listener does. The listener can go on recording" onClick={() => ears(true)}>Plug ears</button>}
     </div>
   )
 }
@@ -126,6 +128,18 @@ export function SpeechLine({ sid, e }: { sid: string; e: Extract<Event, { t: 'sp
         ? <textarea className="speech-fix-edit" autoFocus rows={2} value={fix} onChange={(x) => setFix(x.target.value)} onBlur={saveFix}
             onKeyDown={(x) => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); saveFix() } if (x.key === 'Escape') setFixing(false) }} />
         : <span className={`speech-text${text !== e.text ? ' fixed' : ''}`} title={text !== e.text ? `Heard: ${e.text}` : 'Click to fix what the listener heard'} onClick={() => { setFix(text); setFixing(true) }}>{text}</span>}
+    </div>
+  )
+}
+
+// A frame of the whiteboard in the timeline: its time, what the camera's program says about it,
+// and the picture, small. A click opens the picture.
+export function FrameLine({ e }: { e: Extract<Event, { t: 'frame' }> }) {
+  return (
+    <div className="speech-line frame-line" title={new Date(e.t0).toLocaleString()}>
+      <span className="speech-time">{new Date(e.t0).toTimeString().slice(0, 5)}</span>
+      <ImageIcon size={13} /> Whiteboard{e.note ? `: ${e.note}` : ''}
+      <a href={media(e.url)} target="_blank" rel="noreferrer"><img src={media(e.url)} alt="Frame of the whiteboard" loading="lazy" /></a>
     </div>
   )
 }

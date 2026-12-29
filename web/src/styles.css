@@ -1906,6 +1906,9 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adj
 .speech-line { font-size: calc(13px * var(--fs, 1)); color: var(--muted); margin: 2px 0; padding-left: 10px; border-left: 2px solid var(--line); }
 .speech-line .speech-time { font-variant-numeric: tabular-nums; margin-right: 8px; opacity: .7; }
 @media (max-width: 720px) { .listen-bar { padding-left: 14px; padding-right: 14px; } }
+.frame-line .icon { vertical-align: -2px; }
+.frame-line a { display: block; margin: 4px 0 2px; width: fit-content; }
+.frame-line img { display: block; max-width: min(320px, 100%); max-height: 200px; border-radius: 6px; border: 1px solid var(--line); }
 .speech-name { font-weight: 600; color: var(--fg, inherit); margin-right: 4px; }
 button.speech-name { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
 button.speech-name:hover { text-decoration: underline; }
