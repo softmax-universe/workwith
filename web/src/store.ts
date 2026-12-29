@@ -36,6 +36,9 @@ export type Composer = { text: string; images: ImageRef[] }
 // A message sent while the page had no connection to its server: what goes, and what it came
 // from (your drafts and message box), so Cancel puts them back.
 export type Outbox = { at: number; parts: Part[]; inbox: string[]; drafts: Draft[]; composer: Composer }
+// A message that left the message box and is not in the transcript yet (sendQueued). after: the
+// last seq when it left; ok: the server took it; error: the server refused it.
+export type Sending = Outbox & { id: string; after: number; ok?: boolean; error?: string }
 
 // One Codinger server: this page's own (LOCAL), or another machine through
 // web.codinger.app (server/remote.ts). On web.codinger.app every machine is remote.
@@ -79,6 +82,7 @@ type State = {
   drafts: Record<string, Draft[]>
   composer: Record<string, Composer>
   outbox: Record<string, Outbox>     // messages you sent while offline, by session: they go when the connection is back
+  sending: Record<string, Sending[]> // messages on their way to the server, by session: the transcript shows them at once
   focus: string | null       // a draft id whose textarea should take focus
   showArchived: boolean
   error: string | null
@@ -153,6 +157,7 @@ export const state = {
   drafts: saved(mine('codinger.drafts'), saved('codinger.drafts', {})),
   composer: saved(mine('codinger.composer'), {}),
   outbox: saved(mine('codinger.outbox'), {}),
+  sending: {},
   focus: null,
   showArchived: false,
   sideOpen: false,
@@ -656,6 +661,7 @@ function onServer(m: ServerMsg, machine: string) {
       const sid = g(m.sessionId)
       const list = state.events[sid]
       if (list && (!list.length || list[list.length - 1].seq < m.event.seq)) state.events[sid] = [...list, m.event]
+      if (m.event.t === 'user') landed(sid, m.event)
       // Seen only in a window that has the focus: in another tab, app or screen, the turn stays
       // unread, so a push notification comes (server/index.ts, notifyOnChange).
       if (sid === state.selected && document.visibilityState === 'visible' && document.hasFocus() && m.event.t === 'result') void api(`/api/sessions/${sid}/seen`).catch(() => {})
@@ -912,32 +918,98 @@ export async function sendQueued(sid: string, alsoDismiss: { key: string; label:
   const went = new Map(draftsOf(sid).map((d) => [d.id, JSON.stringify(d)]))
   const c = composerOf(sid)
   const inbox = inboxOf(sid).map((i) => i.id)
+  const sent = draftsOf(sid).filter((d) => went.has(d.id))
   // What you wrote or changed while the message was on its way stays.
   const clear = () => {
     state.drafts[sid] = draftsOf(sid).filter((d) => went.get(d.id) !== JSON.stringify(d))
     if (composerOf(sid).text === c.text && JSON.stringify(composerOf(sid).images) === JSON.stringify(c.images)) state.composer[sid] = { text: '', images: [] }
   }
-  // No connection to the server: the message waits in this browser and goes when it is back.
-  const toOutbox = () => {
-    const was = state.outbox[sid]
-    const sent = draftsOf(sid).filter((d) => went.has(d.id))
-    state.outbox[sid] = was
-      ? { at: was.at, parts: [...was.parts, ...parts], inbox: [...was.inbox, ...inbox], drafts: [...was.drafts, ...sent], composer: { text: [was.composer.text, c.text].filter((t) => t.trim()).join('\n\n'), images: [...was.composer.images, ...c.images] } }
-      : { at: Date.now(), parts, inbox, drafts: sent, composer: c }
-    clear()
-    changed()
-  }
   if (!parts.length) return send()
-  if (!state.machines[machineOf(sid)]?.connected) return toOutbox()
-  try { await api(`/api/sessions/${sid}/send`, 'POST', { parts: await uploadPending(parts, machineOf(sid)), inbox, client: CLIENT }, undefined, { offline: true }) }
-  catch (e) { if (e instanceof OfflineError) return toOutbox(); throw e }
+  // No connection to the server: the message waits in this browser and goes when it is back.
+  if (!state.machines[machineOf(sid)]?.connected) { clear(); return toOutbox(sid, { at: Date.now(), parts, inbox, drafts: sent, composer: c }) }
+  // The message leaves the message box at once and shows in the transcript as "Sending…": a
+  // far server can take seconds to answer. If the server refuses it, it stays there with the
+  // error, to send again or to put back in the message box.
+  const p: Sending = { id: uid(), at: Date.now(), after: state.events[sid]?.at(-1)?.seq ?? 0, parts, inbox, drafts: sent, composer: c }
+  state.sending[sid] = [...sendingOf(sid), p]
   clear()
   changed()
+  await post(sid, p)
   async function send() {
     await api(`/api/sessions/${sid}/send`, 'POST', { parts, inbox, client: CLIENT })
     clear()
     changed()
   }
+}
+
+export const sendingOf = (sid: string): Sending[] => state.sending[sid] ?? []
+const dropSending = (sid: string, id: string) => {
+  const rest = sendingOf(sid).filter((x) => x.id !== id)
+  if (rest.length) state.sending[sid] = rest
+  else delete state.sending[sid]
+  changed()
+}
+
+// Messages to one session go one after the other, so they reach it in the order you sent them.
+const lanes = new Map<string, Promise<void>>()
+function post(sid: string, p: Sending): Promise<void> {
+  const run = async () => {
+    if (!sendingOf(sid).some((x) => x.id === p.id)) return
+    try {
+      await api(`/api/sessions/${sid}/send`, 'POST', { parts: await uploadPending(p.parts, machineOf(sid)), inbox: p.inbox, client: CLIENT }, undefined, { offline: true })
+    } catch (e) {
+      // The connection went while it was on its way: it waits in the outbox, as when offline.
+      if (e instanceof OfflineError) { dropSending(sid, p.id); toOutbox(sid, p); return }
+      setSending(sid, p.id, { error: e instanceof Error ? e.message : String(e) })
+      return
+    }
+    // The server took it. Its event most often came on the socket before this answer; if not,
+    // the message shows as sent until it comes (landed), and goes after a while in any case.
+    if (state.events[sid]?.some((e) => e.t === 'user' && e.seq > p.after)) return dropSending(sid, p.id)
+    setSending(sid, p.id, { ok: true })
+    setTimeout(() => dropSending(sid, p.id), LANDED_MS)
+  }
+  const next = (lanes.get(sid) ?? Promise.resolve()).then(run)
+  lanes.set(sid, next)
+  return next
+}
+const LANDED_MS = 10_000
+
+function setSending(sid: string, id: string, change: Partial<Sending>) {
+  state.sending[sid] = sendingOf(sid).map((x) => x.id === id ? { ...x, ...change } : x)
+  changed()
+}
+
+// A message of yours reached the transcript: its "Sending…" copy goes. The first one on its way
+// that this event can be: one the server took, or one whose words are in it.
+function landed(sid: string, e: Extract<Event, { t: 'user' }>) {
+  const words = new Set(e.parts.map((x) => x.text.trim()))
+  const p = sendingOf(sid).find((x) => !x.error && e.seq > x.after && (x.ok || x.parts.every((y) => !y.text.trim() || words.has(y.text.trim()))))
+  if (p) dropSending(sid, p.id)
+}
+
+// Send again a message the server refused.
+export function retrySending(sid: string, id: string) {
+  const p = sendingOf(sid).find((x) => x.id === id)
+  if (!p) return
+  setSending(sid, id, { error: undefined, after: state.events[sid]?.at(-1)?.seq ?? 0 })
+  void post(sid, { ...p, error: undefined })
+}
+
+// A message the server refused goes back into the message box, to change it.
+export function unsend(sid: string, id: string) {
+  const p = sendingOf(sid).find((x) => x.id === id)
+  if (!p) return
+  dropSending(sid, id)
+  restore(sid, p)
+}
+
+function toOutbox(sid: string, o: Outbox) {
+  const was = state.outbox[sid]
+  state.outbox[sid] = was
+    ? { at: was.at, parts: [...was.parts, ...o.parts], inbox: [...was.inbox, ...o.inbox], drafts: [...was.drafts, ...o.drafts], composer: { text: [was.composer.text, o.composer.text].filter((t) => t.trim()).join('\n\n'), images: [...was.composer.images, ...o.composer.images] } }
+    : { at: o.at, parts: o.parts, inbox: o.inbox, drafts: o.drafts, composer: o.composer }
+  changed()
 }
 
 // The connection to a machine is back: what waited for it goes, oldest first, with how long it
@@ -970,6 +1042,11 @@ export function cancelOutbox(sid: string) {
   const o = state.outbox[sid]
   if (!o) return
   delete state.outbox[sid]
+  restore(sid, o)
+}
+
+// The drafts and text of a message that did not go, back where they were.
+function restore(sid: string, o: Outbox) {
   const have = new Set(draftsOf(sid).map((d) => d.id))
   state.drafts[sid] = [...o.drafts.filter((d) => !have.has(d.id)), ...draftsOf(sid)]
   const c = composerOf(sid)

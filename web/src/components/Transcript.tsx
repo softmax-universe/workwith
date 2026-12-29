@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import type { Anchor, Block, Event, ImageRef, Part, Task } from '../../../shared/types.ts'
-import { addDraft, agentName, api, closeSession, draftsOf, media, removeDraft, rewind, select, state, uid, useStore, here } from '../store.ts'
+import { addDraft, agentName, api, closeSession, draftsOf, media, removeDraft, retrySending, rewind, select, state, uid, unsend, useStore, here, type Sending } from '../store.ts'
 import { mediaKind } from '../../../shared/media.ts'
 import { anchorFromRange, passageQuote, setHighlights } from '../anchoring.ts'
 import { clockTime, fullTime, holdKeyboard, renderInline, renderMd, renderText } from '../util.ts'
@@ -106,7 +106,8 @@ export function Transcript({ sid }: { sid: string }) {
     const el = scroller.current
     if (el && stick.current && !document.activeElement?.closest('.note-card, [data-hold-keyboard]')) el.scrollTop = end(el)
   }
-  useLayoutEffect(follow, [events?.length, streaming, sid])
+  const sending = st.sending[sid] ?? []
+  useLayoutEffect(follow, [events?.length, streaming, sid, sending.length])
   useEffect(() => { stick.current = !state.share }, [sid])
   // Messages that get shorter or longer later (a fold, an image) do not move the end out of view.
   useEffect(() => {
@@ -337,6 +338,8 @@ export function Transcript({ sid }: { sid: string }) {
                 <ItemView sid={sid} item={g.item} f={folded} />
               </Fragment>
             : <Activity key={g.items[0].key} sid={sid} items={g.items} f={folded} live={i === groups.length - 1 && meta?.status === 'working'} />)}
+          {/* Your messages on their way to the server (store.ts sendQueued). */}
+          {sending.map((p) => <UserTurn key={p.id} sid={sid} e={{ t: 'user', seq: -1, ts: p.at, parts: p.parts } as Extract<Event, { t: 'user' }>} sending={p} />)}
           {streaming && <AssistantMessage sid={sid} msg="live" text={streaming} live />}
           {meta?.status === 'working' && !streaming && <WorkingDots />}
           {/* The agent said the task is done (<task-done/>): a big button under its last message archives the session. */}
@@ -699,7 +702,7 @@ function CopyMarkdown({ text }: { text: string }) {
 
 const duration = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)}s` : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`
 
-function UserTurn({ sid, e }: { sid: string; e: Extract<Event, { t: 'user' }> }) {
+function UserTurn({ sid, e, sending }: { sid: string; e: Extract<Event, { t: 'user' }>; sending?: Sending }) {
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -728,7 +731,7 @@ function UserTurn({ sid, e }: { sid: string; e: Extract<Event, { t: 'user' }> })
   const replies = e.parts.filter((p) => !plain(p))
   const shown = open ? e.parts : e.parts.filter(plain)
   return (
-    <div className="user-wrap" onMouseLeave={() => setConfirm(false)}>
+    <div className={`user-wrap${sending ? sending.error ? ' failed' : ' sending' : ''}`} onMouseLeave={() => setConfirm(false)}>
     <div className={`user-turn${e.from ? ` other${e.from === 'mail' ? ' mail' : ''}` : ''}`}>
       {e.from && e.from !== 'mail' && <div className="from" title={e.from === 'codinger' ? viaCodinger(e, tasks) : e.from === 'listen-auto' ? 'Nobody pressed Send: Listen sends the speech on its own at the tempo set in the listen bar' : undefined}>{e.from === 'listen-auto' ? 'Automatic turn · speech' : `via ${e.from === 'master' ? 'lead' : e.from}`}</div>}
       {/* Who sent it; in a joint turn, each part also names its writer when that differs. */}
@@ -772,7 +775,7 @@ function UserTurn({ sid, e }: { sid: string; e: Extract<Event, { t: 'user' }> })
       </div></div>
       {long && <button className="link user-more" onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show more'}</button>}
     </div>
-      <div className="user-actions">
+      {sending ? <SendingState sid={sid} p={sending} /> : <div className="user-actions">
         <MsgTime ts={e.ts} />
         <CopyMarkdown text={e.parts.filter(plain).map((p) => p.text.trim()).filter(Boolean).join('\n\n')} />
         {!state.share && <>
@@ -781,7 +784,24 @@ function UserTurn({ sid, e }: { sid: string; e: Extract<Event, { t: 'user' }> })
             ? <button className="link danger" disabled={busy} onClick={() => run(() => rewind(sid, e.seq))}>Delete from here</button>
             : <button className="icon-btn" title="Delete from here" disabled={busy} onClick={() => setConfirm(true)}><TrashIcon size={13} /></button>}
         </>}
-      </div>
+      </div>}
+    </div>
+  )
+}
+
+// Under a message on its way: "Sending…", then "Sent" until the transcript has it; or why the
+// server refused it, with a way to send it again or to change it.
+function SendingState({ sid, p }: { sid: string; p: Sending }) {
+  if (p.error) return (
+    <div className="user-actions sending-state failed" data-pid="send-failed" role="alert">
+      <span>Not sent: {p.error}</span>
+      <button className="link" onClick={() => retrySending(sid, p.id)}>Send again</button>
+      <button className="link" onClick={() => unsend(sid, p.id)}>Edit</button>
+    </div>
+  )
+  return (
+    <div className="user-actions sending-state" data-pid="send-state" aria-live="polite">
+      {p.ok ? <><CheckIcon size={12} /> Sent</> : <><span className="send-spinner" aria-hidden="true" /> Sending…</>}
     </div>
   )
 }

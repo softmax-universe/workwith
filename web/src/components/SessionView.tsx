@@ -600,7 +600,8 @@ export function Composer({ m, attachRef }: { m: SessionMeta; attachRef?: React.R
         // A slash command has to be the whole message; queued replies wait for the next one.
         await api(`/api/sessions/${m.id}/send`, 'POST', { parts: [{ kind: 'text', text: c.text.trim() }] })
         setComposer(m.id, { text: '' })
-      } else await sendQueued(m.id, open.filter((i) => !critical.includes(i)).map((i) => ({ key: i.key, label: i.label })))
+      // A message shows in the transcript at once (store.ts sendQueued): the box is free for the next one.
+      } else void sendQueued(m.id, open.filter((i) => !critical.includes(i)).map((i) => ({ key: i.key, label: i.label }))).catch(() => {})
     } finally { setSending(false) }
   }
   // Cmd+Enter in a reply box (a comment, an answer) sends as this Send button does.
