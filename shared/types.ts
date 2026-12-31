@@ -237,7 +237,7 @@ export type Event =
   // csid: the Claude session it went to. A rewind cuts the transcript there.
   // by: who sent it (the parts say who wrote each, which differs in a joint turn).
   | E<'user', { parts: Part[]; from?: string; by?: Person; uuid?: string; csid?: string; tasks?: string[]; late?: number }>   // tasks: ids of tasks whose end it tells of; late: ms it waited for a connection (shared/late.ts)
-  | E<'assistant', { msgId: string; blocks: Block[]; synthetic?: boolean }>
+  | E<'assistant', { msgId: string; blocks: Block[]; synthetic?: boolean; began?: number }>   // began: when its call started (shared/order.ts)
   | E<'tool_result', { toolUseId: string; text: string; isError: boolean }>
   | E<'permission', { requestId: string; toolName: string; input: any; description?: string; canAlways: boolean; toolUseId?: string }>
   | E<'permission_resolved', { requestId: string; resolution: 'allow' | 'always' | 'deny' | 'cancelled' }>

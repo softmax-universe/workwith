@@ -92,6 +92,8 @@ export class Session {
   // call starts after it; callStart: that moment, for the call now replying.
   private callFrom = 0
   private callStart = 0
+  // When the call now replying began, by the clock: a message sent after it is not in that call (shared/order.ts).
+  private began = 0
   private costSeen = new Map<string, number>()  // message id → dollars counted, as its lines come in
   private seqFrom = 1  // the first number for an empty transcript
   private hooks: Hooks
@@ -636,7 +638,7 @@ export class Session {
       case 'stream_event': {
         if (msg.parent_tool_use_id) return
         const ev = msg.event
-        if (ev?.type === 'message_start') this.callStart = this.callFrom || Date.now()
+        if (ev?.type === 'message_start') { this.callStart = this.callFrom || Date.now(); this.began = Date.now() }
         if (ev?.type === 'content_block_start' || ev?.type === 'message_start') this.hooks.delta(this, '', true)
         else if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') this.hooks.delta(this, ev.delta.text, false)
         return
@@ -683,7 +685,7 @@ export class Session {
         if (!blocks.length) return
         const plain = overview(blocks.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('\n'))
         if (plain) m.lastText = plain
-        this.record('assistant', { msgId: a.id ?? msg.uuid, blocks, ...(synthetic ? { synthetic } : {}) })
+        this.record('assistant', { msgId: a.id ?? msg.uuid, blocks, ...(synthetic ? { synthetic } : this.began ? { began: this.began } : {}) })
         return
       }
       case 'user': {
@@ -708,6 +710,7 @@ export class Session {
         // result for all of them: a result means nothing is left in flight. A queued message that
         // starts a turn of its own is caught when its output arrives (top of handle).
         this.outstanding = 0
+        this.began = 0
         m.compacting = false
         const mu = msg.modelUsage ?? {}
         for (const [model, u] of Object.entries(mu)) if ((u as any)?.contextWindow) learnWindow(model, (u as any).contextWindow)

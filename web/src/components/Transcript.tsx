@@ -10,6 +10,7 @@ import { focusField, RichInput, Thumbs } from './Inputs.tsx'
 import { foldItems, revealItem, trackItems, type TrackedItem } from '../items.ts'
 import { itemsOf } from '../../../shared/blocks.ts'
 import { gapText, lastSaid } from '../../../shared/gap.ts'
+import { shownOrder } from '../../../shared/order.ts'
 import { isReaction } from '../emoji.ts'
 import { ARTIFACT_QUOTE_WORDS, splitQuote } from '../../../shared/asks.ts'
 import { highlight, langOfPath } from '../highlight.ts'
@@ -79,8 +80,10 @@ export function Transcript({ sid }: { sid: string }) {
   const folded: Folded = { ...base, items: new Map(trackItems(sid, events ?? [], itemFold).map((t) => [t.key, t])) }
   // Comments on a message keep it in view.
   const drafted = draftsOf(sid).flatMap((d) => d.kind === 'note' ? [d.anchor.msg] : []).sort().join(' ')
-  const steps = useMemo(() => st.showSteps ? new Set<string>() : interim(events ?? [], base, new Set(drafted.split(' '))), [events, base, drafted, st.showSteps])
-  const groups = useMemo(() => group(events ?? [], base, steps), [events, base, steps])
+  // A message sent while Claude wrote shows below what Claude wrote then (shared/order.ts).
+  const shown = useMemo(() => shownOrder(events ?? []), [events])
+  const steps = useMemo(() => st.showSteps ? new Set<string>() : interim(shown, base, new Set(drafted.split(' '))), [shown, base, drafted, st.showSteps])
+  const groups = useMemo(() => group(shown, base, steps), [shown, base, steps])
   // "3 hours later" above a message sent after a long quiet (shared/gap.ts).
   const gaps = useMemo(() => new Map((events ?? []).flatMap((e, i) => {
     const last = e.t === 'user' ? lastSaid(events!, i) : null
